@@ -1,0 +1,10 @@
+# Dependencies
+node_modules/
+
+# Local environment settings
+.env
+.env.*
+_.env
+_.env.*
+!.env.example
+!_.env.example
