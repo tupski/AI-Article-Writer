@@ -179,7 +179,7 @@ Backlog verifikasi:
 
 Preset per domain, suara merek, kerangka AI yang bisa diedit, alternatif judul, revisi paragraf, dan pembukaan versi tersedia di [editor](public/index.html:798). Aksi editorial memakai [endpoint server](server.js:641); Generate meneruskan suara merek dan kerangka ke prompt. Preset dan versi tersimpan di browser.
 
-Bukti: `npm test` lulus 46/46, termasuk lima tes editorial untuk kerangka, suara merek, alternatif judul, validasi revisi, dan preservasi teks di luar paragraf terpilih. Halaman lokal mengembalikan HTTP 200. Smoke check interaktif, termasuk membuka preset dan versi setelah reload, belum dijalankan. Tidak ada commit baseline karena batas perubahan sebelumnya belum dipastikan aman.
+Bukti terbaru: `npm test` lulus 47/47, termasuk enam tes editorial. Router mock mencakup kerangka, suara merek, alternatif judul, dan validasi revisi. Tes browser berbasis VM memeriksa preservasi teks di luar paragraf, pengabaian data lokal rusak, pemuatan preset terpisah per domain setelah reload simulasi, dan pembukaan versi sambil menyimpan draf saat ini. Halaman lokal pada port 38419 mengembalikan HTTP 200. Smoke check browser interaktif dan router nyata belum dijalankan.
 
 ## 14. Checklist serah terima
 

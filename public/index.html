@@ -804,8 +804,11 @@ function localWrite(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; }
   catch { status('Penyimpanan lokal gagal.', true); return false; }
 }
-const presets = new Map(Object.entries(localRecord('artikel-ai-presets', {})));
-const versions = localRecord('artikel-ai-versions', []);
+const storedPresets = localRecord('artikel-ai-presets', {});
+const presets = new Map(Object.entries(storedPresets).filter(([, value]) => value && typeof value === 'object' && !Array.isArray(value)));
+const storedVersions = localRecord('artikel-ai-versions', []);
+const versions = Array.isArray(storedVersions) ? storedVersions.filter((entry) =>
+  typeof entry?.markdown === 'string' && entry.markdown.trim() && typeof entry.label === 'string').slice(0, 40) : [];
 const out = $('#out');
 const field = (id) => $('#' + id);
 function options(id, items) {
@@ -922,7 +925,12 @@ $('#reviseParagraph').onclick = () => guarded(async () => {
 editorialButton('saveVersion', () => { if (out.value.trim() && rememberVersion(out.value, 'Manual')) status('Versi tersimpan.'); });
 editorialButton('openVersion', () => {
   const selected = versions[$('#historyVersion').value];
-  if (selected) changeArticle(selected.markdown, 'Dibuka ulang');
+  if (!selected || !rememberVersion(out.value, 'Sebelum membuka versi')) return;
+  out.value = selected.markdown;
+  countWords();
+  if (isPreviewActive()) renderPreview();
+  saveDraftSoon();
+  status('Versi dibuka.');
 });
 state.recordVersion = rememberVersion;
 refreshSites();
