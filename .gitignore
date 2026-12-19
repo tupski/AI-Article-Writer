@@ -11,3 +11,4 @@ _.env.*
 
 /index.html
 /_.env.example
+/.env.example
