@@ -36,6 +36,22 @@ Di Brief, masukkan domain di **Website**, atur preferensi dan **Suara merek**, l
 
 Di Draf, klik **Cari alternatif judul**, pilih judul, lalu klik **Pakai judul**. Untuk merevisi satu paragraf, letakkan kursor di paragraf dalam editor Markdown, isi instruksi jika perlu, lalu klik **Revisi paragraf di posisi kursor**. Gunakan **Simpan versi** untuk menyimpan edit manual dan **Buka versi** untuk membuka salinan lama. Riwayat menyimpan hingga 40 versi. Preset dan riwayat tersimpan di browser saat ini; tidak disinkronkan antarperangkat.
 
+### Riset dan analisis draf
+
+Riset punya tiga panel tambahan yang memakai data lokal dan penyedia yang sudah ada:
+
+- **Keyword Intelligence** menghitung istilah dan frasa dari topik, kueri, catatan, kerangka, suara merek, sumber terpilih, hasil SERP yang dimuat, dan draf. Volume atau kesulitan pencarian tidak tersedia, jadi tidak ada angka karangan. Istilah yang belum muncul di draf ditandai sebagai celah.
+- **Analisis SERP** memanggil penyedia pencarian yang sama dengan riset, lalu merangkum jumlah hasil, domain, mesin, rentang tanggal, dan kecocokan kueri. Hanya hasil yang benar-benar dikembalikan yang dihitung. Nomor pada daftar hasil adalah urutan hasil dari penyedia, bukan peringkat absolut.
+- **Source Manager** meminta server mengekstrak ulang isi tiap sumber terpilih lewat pagar URL yang sama. Status tiap sumber: isi lengkap, isi terbatas, judul/cuplikan, atau URL tidak valid. URL duplikat dideteksi server, dilewati tanpa memakai kuota delapan sumber, dan dilaporkan terpisah di panel.
+
+Di Draf tersedia:
+
+- **SEO Content Analyzer** memeriksa judul, EXCERPT, panjang isi terhadap target, jumlah subjudul, kemunculan kata kunci fokus, panjang kalimat dan paragraf, cakupan kerangka, serta istilah suara merek. Ambang adalah pedoman internal, bukan metrik peringkat.
+- **Fact Checker & Evidence Mapping** memetakan kalimat draf ke judul, cuplikan, dan isi sumber terpilih lewat kecocokan kata dan angka. Status klaim: didukung, sebagian, atau tanpa bukti. Ini bantuan pemeriksaan, bukan verifikasi kebenaran.
+- **Internal Linking** menerima kandidat tautan `URL | anchor` per baris. Hanya URL internal yang divalidasi server dan anchor yang benar-benar ada di draf yang disarankan. Tautan baru masuk ke draf setelah kamu mencentang dan menekan **Terapkan tautan tercentang**; versi sebelumnya masuk riwayat.
+
+Semua panel memakai `/api/analysis`. Hasil yang selesai setelah draf berubah diabaikan, dan tombol aksi memakai pembatalan serta indikator sibuk yang sama dengan alur menulis.
+
 ## Deploy dengan aaPanel
 
 Jalankan `node server.js` sebagai proyek Node atau lewat PM2. Arahkan reverse proxy ke `127.0.0.1:3000`. Matikan buffering dengan `proxy_buffering off;` dan atur `proxy_read_timeout 300s;` agar hasil bisa tampil selama penulisan.
@@ -54,4 +70,4 @@ Link Google News tidak bisa di-resolve, jadi hanya judul yang masuk prompt.
 Ekstraksi hanya menerima URL HTTP(S) tanpa kredensial. Semua alamat DNS harus publik, dan koneksi memakai alamat yang sudah diperiksa dengan tetap mempertahankan hostname untuk HTTP dan TLS. Setiap pengalihan diperiksa ulang. Batas ekstraksi: tiga pengalihan, delapan detik total, dan 1,5 MB respons HTML per sumber. Jika ekstraksi gagal atau ditolak, API tetap mengembalikan URL asli dengan teks kosong.
 
 ## Tes
-Jalankan `npm test` (Node 18+). Tes ekstraksi memakai DNS dan transport tiruan, tanpa koneksi jaringan.
+Jalankan `npm test` (Node 18+). Tes ekstraksi memakai DNS dan transport tiruan, tanpa koneksi jaringan. Tes Phase 3 memakai extractor dan pencarian tiruan, tanpa panggilan keluar.

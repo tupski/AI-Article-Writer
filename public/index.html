@@ -124,6 +124,22 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; }
   }
+  .p3 { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 14px; }
+  .p3 h3 { margin: 0 0 8px; font-size: 1rem; }
+  .p3 .row { margin-top: 8px; }
+  .p3 table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .p3 th, .p3 td { text-align: start; border-top: 1px solid var(--line); padding: 5px 6px; vertical-align: top; overflow-wrap: anywhere; }
+  .p3 th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .p3 ul, .p3 ol { padding-inline-start: 1.2em; margin: 8px 0; }
+  .p3 li { margin-block: 4px; }
+  .p3 .meta { color: var(--muted); font-size: 13px; }
+  .p3 .p3-note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 12px; white-space: nowrap; }
+  .badge.pass { color: var(--ok); }
+  .badge.warn { color: var(--warn); }
+  .badge.fail { color: var(--warn); font-weight: 600; }
+  .link-check { display: flex; gap: 8px; align-items: flex-start; }
+  .link-check input { margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -226,6 +242,24 @@
     </div>
     <p id="sourceCount" role="status">Belum ada hasil. Cari berita untuk memilih sumber.</p>
     <ul id="results" aria-describedby="sourceCount"></ul>
+    <div class="p3" id="keywordsPanel">
+      <h3>Keyword Intelligence</h3>
+      <p class="meta">Menghitung istilah dari topik, kueri, catatan, kerangka, suara merek, sumber terpilih, hasil SERP, dan draf. Volume pencarian tidak dikarang.</p>
+      <div class="row"><button id="btnKeywords" type="button">Analisis kata kunci</button></div>
+      <div id="keywordsOutput" aria-live="polite"><p class="meta">Belum dianalisis.</p></div>
+    </div>
+    <div class="p3" id="serpPanel">
+      <h3>Analisis SERP</h3>
+      <p class="meta">Memakai penyedia pencarian yang sama dengan riset. Ringkasan hanya menghitung hasil yang benar-benar dikembalikan.</p>
+      <div class="row"><button id="btnSerp" type="button">Analisis SERP</button></div>
+      <div id="serpOutput" aria-live="polite"><p class="meta">Belum dianalisis.</p></div>
+    </div>
+    <div class="p3" id="sourcePanel">
+      <h3>Source Manager</h3>
+      <p class="meta">Memeriksa status ekstraksi tiap sumber terpilih lewat pagar URL server. Sumber gagal tetap memakai judul atau cuplikan.</p>
+      <div class="row"><button id="btnSourceReview" type="button">Periksa sumber terpilih</button></div>
+      <div id="sourceOutput" aria-live="polite"><p class="meta">Belum diperiksa.</p></div>
+    </div>
   </section>
 
   <section id="draft" tabindex="-1" aria-labelledby="draftTitle">
@@ -253,6 +287,31 @@
       <button id="saveVersion" type="button">Simpan versi</button>
       <button id="openVersion" type="button">Buka versi</button>
     </div>
+    <div class="p3" id="seoPanel">
+      <h3>SEO Content Analyzer</h3>
+      <label for="focusKeyword">Kata kunci fokus (opsional, kosong memakai topik)</label>
+      <input id="focusKeyword" maxlength="120" placeholder="mis. cloud backup">
+      <div class="row"><button id="btnSeo" type="button">Analisis SEO</button></div>
+      <div id="seoOutput" aria-live="polite"><p class="meta">Belum dianalisis.</p></div>
+    </div>
+    <div class="p3" id="factPanel">
+      <h3>Fact Checker & Evidence Mapping</h3>
+      <p class="meta">Memetakan kalimat draf ke judul, cuplikan, dan isi sumber terpilih. Penandaan adalah bantuan pemeriksaan, bukan bukti kebenaran.</p>
+      <div class="row"><button id="btnFacts" type="button">Petakan fakta</button></div>
+      <div id="factOutput" aria-live="polite"><p class="meta">Belum dipetakan.</p></div>
+    </div>
+    <div class="p3" id="linkPanel">
+      <h3>Internal Linking</h3>
+      <label for="linkSite">Domain internal</label>
+      <input id="linkSite" maxlength="253" placeholder="contoh.id">
+      <label for="linkCandidates">Kandidat tautan (satu per baris: URL | anchor)</label>
+      <textarea id="linkCandidates" rows="4" placeholder="https://contoh.id/panduan-backup | panduan backup"></textarea>
+      <div class="row">
+        <button id="btnLinks" type="button">Cari posisi tautan</button>
+        <button id="btnApplyLinks" type="button">Terapkan tautan tercentang</button>
+      </div>
+      <div id="linkOutput" aria-live="polite"><p class="meta">Belum dianalisis.</p></div>
+    </div>
     <div id="preview" class="hidden" role="tabpanel" aria-labelledby="tabPreview" tabindex="0"></div>
     <div class="row">
       <button id="btnCopy" type="button">Salin</button>
@@ -268,6 +327,7 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const state = { results: [], ctrl: null };
+const p3State = { links: [], linksArticle: '', keywords: null, seo: null, facts: null, sources: null, serp: null };
 let pw = localStorage.getItem('artikel-ai-pw') || '';
 
 const drawer = $('#drawer');
@@ -292,8 +352,16 @@ function syncTopbar() {
 }
 
 function status(msg, err) { const el = $('#status'); el.textContent = msg || ''; el.className = err ? 'err' : ''; }
+const p3Buttons = ['btnKeywords', 'btnSerp', 'btnSourceReview', 'btnSeo', 'btnFacts', 'btnLinks', 'btnApplyLinks'];
 function busy(on) {
   $('#btnGen').disabled = on; $('#btnSearch').disabled = on;
+  for (const id of p3Buttons) {
+    const button = $('#' + id);
+    if (!button) continue;
+    if (on) button.disabled = true;
+    else if (id === 'btnApplyLinks') button.disabled = !p3State.links.length;
+    else button.disabled = false;
+  }
   countWords();
   $('#btnStop').classList.toggle('hidden', !on);
 }
@@ -762,7 +830,7 @@ $('#btnDl').onclick = () => {
   a.click(); URL.revokeObjectURL(a.href);
 };
 
-const draftFields = ['topic', 'query', 'lang', 'days', 'useSearch', 'model', 'tone', 'angle', 'words', 'notes', 'out', 'sitePreset', 'brandVoice', 'outline'];
+const draftFields = ['topic', 'query', 'lang', 'days', 'useSearch', 'model', 'tone', 'angle', 'words', 'notes', 'out', 'sitePreset', 'brandVoice', 'outline', 'focusKeyword', 'linkSite', 'linkCandidates'];
 let draftTimer;
 function saveDraftSoon() {
   syncTopbar();
@@ -932,6 +1000,280 @@ editorialButton('openVersion', () => {
   saveDraftSoon();
   status('Versi dibuka.');
 });
+
+/* ---------- Phase 3: riset dan analisis SEO ---------- */
+function p3El(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'text') el.textContent = value;
+    else if (key === 'className') el.className = value;
+    else el.setAttribute(key, value);
+  }
+  el.append(...children.filter((child) => child !== null && child !== undefined && child !== false));
+  return el;
+}
+
+function p3Table(headers, rows) {
+  const cell = (value) => {
+    const td = document.createElement('td');
+    if (value instanceof Node) td.append(value);
+    else td.textContent = String(value ?? '');
+    return td;
+  };
+  const head = p3El('tr', {}, ...headers.map((text) => p3El('th', { text })));
+  const body = rows.map((cells) => p3El('tr', {}, ...cells.map(cell)));
+  return p3El('table', {}, p3El('thead', {}, head), p3El('tbody', {}, ...body));
+}
+
+function p3Badge(status) {
+  const label = { pass: 'lulus', warn: 'periksa', fail: 'gagal', supported: 'didukung', partial: 'sebagian', unsupported: 'tanpa bukti', full: 'isi lengkap', extracted: 'isi terbatas', 'title-only': 'judul/cuplikan', invalid: 'URL tidak valid' }[status] || status;
+  return p3El('span', { className: `badge ${status}`, text: label });
+}
+
+function p3List(items) {
+  return p3El('ul', {}, ...items.map((item) => p3El('li', {}, ...(Array.isArray(item) ? item : [item]))));
+}
+
+function p3SafeHref(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
+
+function p3ArticleStale(snapshot) {
+  return snapshot !== $('#out').value;
+}
+
+async function p3Request(action, data) {
+  if (!state.ctrl) throw new Error('Jalankan lewat tombol aksi.');
+  const signal = state.ctrl.signal;
+  const response = await api('/api/analysis', { method: 'POST', signal, body: JSON.stringify({ action, ...data }) });
+  const result = await response.json().catch(() => ({}));
+  signal.throwIfAborted();
+  if (!response.ok) throw new Error(result.error || 'Analisis gagal.');
+  return result;
+}
+
+function p3SourceInput() {
+  return picked().map(({ url, title, source, date, snippet, publisherHostname }) => ({ url, title, source, date, snippet, publisherHostname }));
+}
+
+function p3RenderKeywords(data) {
+  p3State.keywords = data;
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${data.articleWords} kata draf · ${data.sourceCount} sumber · ${data.serpResultCount} hasil SERP` }),
+  ];
+  if (data.focusTerms.length) nodes.push(p3El('p', { className: 'meta', text: `Istilah fokus: ${data.focusTerms.join(', ')}` }));
+  if (data.terms.length) {
+    nodes.push(p3El('strong', { text: 'Istilah utama' }));
+    nodes.push(p3Table(['Istilah', 'Jenis', 'Di draf', 'Kepadatan', 'Prioritas'],
+      data.terms.slice(0, 12).map((term) => [term.term, term.kind === 'phrase' ? 'frasa' : 'kata', term.articleCount, `${term.density}%`, term.priority.toFixed(1)])));
+  } else nodes.push(p3El('p', { className: 'meta', text: 'Tidak ada istilah bermakna dalam masukan.' }));
+  if (data.gaps.length) {
+    nodes.push(p3El('strong', { text: 'Belum muncul di draf' }));
+    nodes.push(p3List(data.gaps.slice(0, 8).map((term) => `${term.term} (prioritas ${term.priority.toFixed(1)})`)));
+  }
+  if (data.overused.length) {
+    nodes.push(p3El('strong', { text: 'Kemunculan tinggi' }));
+    nodes.push(p3List(data.overused.slice(0, 6).map((term) => `${term.term} — ${term.articleCount} kali, ${term.density}%`)));
+  }
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#keywordsOutput').replaceChildren(...nodes);
+}
+
+function p3RenderSerp(data) {
+  p3State.serp = data;
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${data.count} hasil · penyedia ${data.provider || 'tidak tersedia'}${data.fallback ? ' (cadangan)' : ''} · ${data.dates.datedCount} bertanggal, ${data.dates.unknownDateCount} tanpa tanggal` }),
+  ];
+  if (data.domains.length) nodes.push(p3El('p', { className: 'meta', text: `Domain: ${data.domains.map((item) => `${item.host} (${item.count})`).join(', ')}` }));
+  if (data.engines.length) nodes.push(p3El('p', { className: 'meta', text: `Mesin: ${data.engines.map((item) => `${item.engine} (${item.count})`).join(', ')}` }));
+  if (data.dates.latest) nodes.push(p3El('p', { className: 'meta', text: `Rentang tanggal: ${data.dates.oldest} sampai ${data.dates.latest}` }));
+  if (data.queryCoverage.length) nodes.push(p3El('p', { className: 'meta', text: `Kecocokan kueri: ${data.queryCoverage.map((item) => `${item.term} ${item.matches}/${item.total}`).join(', ')}` }));
+  if (data.titleTerms.length) nodes.push(p3El('p', { className: 'meta', text: `Istilah judul: ${data.titleTerms.map((item) => item.term).join(', ')}` }));
+  if (data.results.length) {
+    nodes.push(p3El('p', { className: 'meta', text: 'Nomor di bawah adalah urutan hasil yang dikembalikan penyedia, bukan peringkat absolut di mesin pencari.' }));
+    nodes.push(p3El('strong', { text: 'Hasil' }));
+    nodes.push(p3List(data.results.slice(0, 10).map((result) => {
+      const href = p3SafeHref(result.url);
+      const title = href ? p3El('a', { href, target: '_blank', rel: 'noopener noreferrer', text: result.title || result.url }) : p3El('span', { text: result.title || result.url });
+      return [p3El('span', { text: `${result.position}. ` }), title, p3El('span', { className: 'meta', text: ` — ${[result.publisherHostname, result.date.slice(0, 10)].filter(Boolean).join(' · ')}` })];
+    })));
+  }
+  if (data.errors.length) nodes.push(p3El('p', { className: 'meta', text: `Catatan penyedia: ${data.errors.join('; ')}` }));
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#serpOutput').replaceChildren(...nodes);
+}
+
+function p3RenderSources(data) {
+  p3State.sources = data;
+  const duplicateCount = Array.isArray(data.duplicates) ? data.duplicates.length : 0;
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${data.count} dari batas ${data.limit} sumber diperiksa${data.ignoredCount ? `, ${data.ignoredCount} diabaikan` : ''}.` }),
+  ];
+  if (duplicateCount) {
+    nodes.push(p3El('p', { className: 'meta', text: `${duplicateCount} URL duplikat dilewati dan tidak memakai kuota: ${data.duplicates.slice(0, 8).join(', ')}` }));
+  }
+  if (data.sources.length) {
+    nodes.push(p3Table(['Sumber', 'Status', 'Panjang isi'], data.sources.map((source) => [
+      source.title || source.url || source.source || `Sumber ${source.index + 1}`,
+      p3Badge(source.status),
+      `${source.textLength} karakter`,
+    ])));
+  }
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#sourceOutput').replaceChildren(...nodes);
+}
+
+function p3RenderFacts(data) {
+  p3State.facts = data;
+  const { summary } = data;
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${summary.total} klaim · ${summary.supported} didukung · ${summary.partial} sebagian · ${summary.unsupported} tanpa bukti · ${summary.extractedSources} sumber berisi teks` }),
+  ];
+  if (data.claims.length) {
+    nodes.push(p3List(data.claims.slice(0, 20).map((claim) => {
+      const parts = [p3El('span', { text: claim.text }), p3Badge(claim.status)];
+      if (claim.unmatchedNumbers.length) parts.push(p3El('span', { className: 'meta', text: ` Angka tanpa bukti: ${claim.unmatchedNumbers.join(', ')}` }));
+      const items = [parts];
+      if (claim.evidence.length) {
+        items.push(p3El('ul', {}, ...claim.evidence.map((evidence) => p3El('li', { className: 'meta', text: `[Bahan ${evidence.sourceIndex}] ${evidence.basis} — ${evidence.excerpt}` }))));
+      }
+      return items;
+    })));
+  } else nodes.push(p3El('p', { className: 'meta', text: 'Tidak ada kalimat yang bisa dipetakan.' }));
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#factOutput').replaceChildren(...nodes);
+}
+
+function p3RenderSeo(data) {
+  p3State.seo = data;
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${data.metrics.wordCount} kata (${data.metrics.wordProgress}% target) · kata kunci ${data.focusKeyword || 'belum diisi'} · ${data.summary.pass} lulus, ${data.summary.warn} periksa, ${data.summary.fail} gagal` }),
+    p3Table(['Pemeriksaan', 'Status', 'Rincian'], data.checks.map((check) => [check.label, p3Badge(check.status), check.detail])),
+  ];
+  if (data.outline.provided) nodes.push(p3El('p', { className: 'meta', text: `Kerangka: ${data.outline.covered}/${data.outline.total} bagian ditemukan.` + (data.outline.missing.length ? ` Belum: ${data.outline.missing.slice(0, 5).join('; ')}.` : '') }));
+  if (data.brand.provided) nodes.push(p3El('p', { className: 'meta', text: `Suara merek: ${data.brand.present.length}/${data.brand.terms.length} istilah muncul.` + (data.brand.missing.length ? ` Belum: ${data.brand.missing.slice(0, 8).join(', ')}.` : '') }));
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#seoOutput').replaceChildren(...nodes);
+}
+
+function p3RenderLinks(data) {
+  p3State.links = data.suggestions;
+  p3State.linksArticle = data.suggestions.length ? $('#out').value : '';
+  const nodes = [
+    p3El('p', { className: 'meta', text: `${data.suggestions.length} saran · ${data.existingInternalLinks} tautan internal sudah ada · ${data.candidates.validInternal} kandidat internal dari ${data.candidates.totalLines} baris` }),
+  ];
+  if (data.suggestions.length) {
+    nodes.push(p3List(data.suggestions.map((suggestion, index) => {
+      const href = p3SafeHref(suggestion.url);
+      const box = p3El('input', { type: 'checkbox', 'data-p3-link': String(index), id: `p3-link-${index}` });
+      box.checked = true;
+      const link = href ? p3El('a', { href, target: '_blank', rel: 'noopener noreferrer', text: suggestion.anchor }) : p3El('span', { text: suggestion.anchor });
+      return p3El('div', { className: 'link-check' }, box, p3El('label', { for: `p3-link-${index}` }, link, p3El('span', { className: 'meta', text: ` …${suggestion.context.after}` })));
+    })));
+  } else nodes.push(p3El('p', { className: 'meta', text: 'Tidak ada posisi anchor yang cocok. Periksa kandidat, domain, dan frasa anchor.' }));
+  const skipped = data.skipped.filter((item) => item.reason === 'not-found' || item.reason === 'already-linked');
+  if (skipped.length) nodes.push(p3El('p', { className: 'meta', text: `Dilewati: ${skipped.slice(0, 6).map((item) => `${item.anchor} (${item.reason === 'not-found' ? 'anchor tidak ada' : 'sudah tertaut'})`).join('; ')}.` }));
+  nodes.push(p3El('p', { className: 'p3-note', text: data.note }));
+  $('#linkOutput').replaceChildren(...nodes);
+  $('#btnApplyLinks').disabled = !data.suggestions.length;
+}
+
+function p3ApplyLinks(markdown, selected) {
+  const insertions = selected.filter((suggestion) => p3SafeHref(suggestion.url) && markdown.slice(suggestion.start, suggestion.end) === suggestion.originalText);
+  if (!insertions.length) throw new Error('Tidak ada tautan yang bisa diterapkan.');
+  const ordered = insertions.slice().sort((a, b) => b.start - a.start);
+  let output = markdown;
+  for (const suggestion of ordered) {
+    output = output.slice(0, suggestion.start) + `[${suggestion.originalText}](${p3SafeHref(suggestion.url)})` + output.slice(suggestion.end);
+  }
+  return output;
+}
+
+$('#btnKeywords').onclick = () => guarded(async () => {
+  const snapshot = $('#out').value;
+  status('Menghitung kata kunci…');
+  const data = await p3Request('keywords', {
+    topic: $('#topic').value, query: $('#query').value, notes: $('#notes').value,
+    brandVoice: $('#brandVoice').value, outline: $('#outline').value, article: snapshot,
+    lang: $('#lang').value, sources: p3SourceInput(),
+    serpResults: (p3State.serp?.results || []).map(({ title, snippet }) => ({ title, snippet })),
+  });
+  if (p3ArticleStale(snapshot)) { status('Draf berubah; hasil kata kunci diabaikan.', true); return; }
+  p3RenderKeywords(data);
+  status('Analisis kata kunci siap.');
+});
+
+$('#btnSerp').onclick = () => guarded(async () => {
+  const q = $('#query').value.trim() || $('#topic').value.trim();
+  if (!q) throw new Error('Isi topik atau kata kunci dulu.');
+  status('Menganalisis SERP…');
+  p3RenderSerp(await p3Request('serp', { q, lang: $('#lang').value, days: +$('#days').value || 14 }));
+  status('Analisis SERP siap.');
+});
+
+$('#btnSourceReview').onclick = () => guarded(async () => {
+  const sources = p3SourceInput();
+  if (!sources.length) throw new Error('Centang minimal satu sumber dari hasil pencarian.');
+  status('Memeriksa sumber terpilih…');
+  p3RenderSources(await p3Request('sources', { sources }));
+  status('Pemeriksaan sumber selesai.');
+});
+
+$('#btnSeo').onclick = () => guarded(async () => {
+  const snapshot = $('#out').value;
+  if (!snapshot.trim()) throw new Error('Draf masih kosong.');
+  status('Menganalisis SEO…');
+  const data = await p3Request('seo', {
+    article: snapshot, topic: $('#topic').value, focusKeyword: $('#focusKeyword').value,
+    targetWords: +$('#words').value || 1200, lang: $('#lang').value,
+    brandVoice: $('#brandVoice').value, outline: $('#outline').value,
+  });
+  if (p3ArticleStale(snapshot)) { status('Draf berubah; hasil SEO diabaikan.', true); return; }
+  p3RenderSeo(data);
+  status('Analisis SEO siap.');
+});
+
+$('#btnFacts').onclick = () => guarded(async () => {
+  const snapshot = $('#out').value;
+  if (!snapshot.trim()) throw new Error('Draf masih kosong.');
+  status('Memetakan fakta ke sumber…');
+  const data = await p3Request('facts', { article: snapshot, sources: p3SourceInput() });
+  if (p3ArticleStale(snapshot)) { status('Draf berubah; peta fakta diabaikan.', true); return; }
+  p3RenderFacts(data);
+  status('Peta fakta siap diperiksa.');
+});
+
+$('#btnLinks').onclick = () => guarded(async () => {
+  const snapshot = $('#out').value;
+  if (!snapshot.trim()) throw new Error('Draf masih kosong.');
+  const site = $('#linkSite').value.trim() || $('#sitePreset').value.trim();
+  if (!site) throw new Error('Isi domain website di Brief atau kolom domain internal.');
+  status('Mencari posisi tautan internal…');
+  const data = await p3Request('links', { article: snapshot, site, candidates: $('#linkCandidates').value });
+  if (p3ArticleStale(snapshot)) { status('Draf berubah; saran tautan diabaikan.', true); return; }
+  p3RenderLinks(data);
+  status(data.suggestions.length ? 'Saran tautan siap. Centang lalu terapkan.' : 'Tidak ada anchor yang cocok.');
+});
+
+$('#btnApplyLinks').onclick = () => guarded(() => {
+  if (!p3State.links.length) throw new Error('Cari posisi tautan dulu.');
+  const article = $('#out').value;
+  if (p3State.linksArticle !== article) throw new Error('Draf berubah sejak analisis. Cari posisi tautan lagi.');
+  const selected = [...$('#linkOutput').querySelectorAll('input[data-p3-link]:checked')].map((box) => p3State.links[+box.dataset.p3Link]).filter(Boolean);
+  if (!selected.length) throw new Error('Centang minimal satu saran tautan.');
+  const updated = p3ApplyLinks(article, selected);
+  if (updated === article) throw new Error('Tidak ada perubahan tautan.');
+  changeArticle(updated, 'Tautan internal');
+  p3State.links = [];
+  p3State.linksArticle = '';
+  $('#linkOutput').replaceChildren(p3El('p', { className: 'meta', text: 'Tautan diterapkan ke draf. Versi sebelumnya tersimpan di riwayat.' }));
+  $('#btnApplyLinks').disabled = true;
+  status(`${selected.length} tautan internal diterapkan.`);
+});
+
 state.recordVersion = rememberVersion;
 refreshSites();
 refreshVersions();

@@ -2,7 +2,7 @@
 
 ## 1. Tujuan dan izin
 
-Pertahankan alur riset, penulisan, dan ekspor. Fase 0 mendokumentasikan baseline. Fase 1 ditutup sesuai catatan di bawah. Fase 2 diizinkan untuk edit lokal dan pengujian terfokus; Fase 3 menunggu persetujuan terpisah.
+Pertahankan alur riset, penulisan, dan ekspor. Fase 0 mendokumentasikan baseline. Fase 1 ditutup sesuai catatan di bawah. Fase 2 ditutup dengan verifikasi fitur editorial. Fase 3 (Keyword Intelligence, Analisis SERP, Source Manager, Fact Checker & Evidence Mapping, SEO Content Analyzer, Internal Linking) diimplementasikan pada 19 Desember 2026 dengan izin lokal dan pengujian. Fase 4 belum dimulai.
 
 ## 2. Baseline Git dan riwayat
 
@@ -175,6 +175,65 @@ Backlog verifikasi:
 - Identifikasi resource yang mendapat HTTP 404 saat reload serta dampaknya.
 - Verifikasi keadaan gagal dan pemulihan, termasuk model, pencarian, ekstraksi, dan stream.
 
+## Implementasi Fase 3
+
+Izin: implementasi lokal, pengujian otomatis, pembaruan dokumen. Tidak ada checkout, reset, clean, stash, worktree, commit, atau push; perubahan dan staging existing dipertahankan.
+
+Audit dokumentasi 19 Desember 2026: bagian ini disinkronkan ulang terhadap `server.js`, `public/index.html`, dan `test/phase3.test.js` pada working tree saat itu. Tidak ada kode, tes, atau kontrak API yang diubah. Klaim yang tidak cocok dengan kode dikoreksi dan dicatat di akhir bagian ini.
+
+### Ruang lingkup yang dikerjakan
+
+| Fitur | Status | Implementasi | Bukti kode |
+|---|---|---|---|
+| Keyword Intelligence | Terimplementasi; 3 tes otomatis | Frekuensi kata/frasa dari topik, kueri, catatan, kerangka, suara merek, sumber terpilih, hasil SERP, dan draf; celah dan kemunculan tinggi; tanpa metrik volume | [`analyzeKeywords()`](server.js:787); `btnKeywords` [markup](public/index.html:248), [handler](public/index.html:1195) |
+| Analisis SERP | Terimplementasi; 2 tes otomatis | Memakai `searchNews()` existing, merangkum provider, domain, mesin, tanggal, kecocokan kueri, dan hasil | [`analyzeSerpData()`](server.js:869); `btnSerp` [markup](public/index.html:254), [handler](public/index.html:1209) |
+| Source Manager | Terimplementasi; 9 tes otomatis | Ekstraksi ulang lewat `extractOne()` dengan pagar URL, batas 8, deteksi duplikat, status per sumber, cadangan judul/cuplikan | [`manageSources()`](server.js:949); `btnSourceReview` [markup](public/index.html:260), [handler](public/index.html:1217) |
+| Fact Checker & Evidence Mapping | Terimplementasi; 3 tes otomatis | Klaim kalimat, pencocokan kata/angka ke judul, cuplikan, atau isi sumber, status didukung/sebagian/tanpa bukti | [`analyzeFacts()`](server.js:1068); `btnFacts` [markup](public/index.html:300), [handler](public/index.html:1239) |
+| SEO Content Analyzer | Terimplementasi; 2 tes otomatis | Judul, EXCERPT, panjang, subjudul, kata kunci, kalimat, paragraf, cakupan kerangka, istilah suara merek | [`analyzeSeo()`](server.js:1189); `btnSeo` [markup](public/index.html:294), [handler](public/index.html:1225) |
+| Internal Linking | Terimplementasi; 5 tes otomatis | Kandidat `URL \| anchor` internal tervalidasi, pencarian anchor di luar rentang terlindungi, penerapan setelah persetujuan | [`analyzeLinks()`](server.js:1365), [`p3ApplyLinks()`](public/index.html:1184); `btnLinks` [handler](public/index.html:1249); `btnApplyLinks` [markup](public/index.html:311), [handler](public/index.html:1261) |
+
+### Arsitektur dan integrasi
+
+- Satu rute baru `POST /api/analysis` dengan aksi `keywords`, `serp`, `sources`, `facts`, `seo`, dan `links`; aksi tak dikenal ditolak 400. Rute lama tidak diubah. [Handler `phase3()`](server.js:1414), [wiring rute](server.js:1526), [pemanggil klien](public/index.html:1048)
+- Fitur memakai provider pencarian `searchNews()` dan `extractOne()` existing; tidak ada URL, metrik, atau bukti baru yang dibuat. [Pencarian](server.js:135), [ekstraksi](server.js:257)
+- Integrasi Phase 2: panel membaca kolom Brief yang sama, yaitu `topic`, `query`, `notes`, `brandVoice`, `outline`, `sitePreset`, `words`, `days`, dan `lang`, serta `focusKeyword` di Draf. Internal Linking memakai `sitePreset` sebagai domain cadangan. Penerapan tautan memakai `changeArticle()`, sehingga versi sebelumnya masuk riwayat versi Phase 2. [Brief](public/index.html:180), [domain](public/index.html:182), [`changeArticle()`](public/index.html:902), [`rememberVersion()`](public/index.html:892)
+- Gerbang draf-stale: snapshot `#out` diambil sebelum permintaan; bila draf berubah, hasil keywords, SEO, facts, dan links diabaikan. Aksi SERP dan sources tidak memakai snapshot karena hasilnya tidak mengubah draf. [`p3ArticleStale()`](public/index.html:1044), [keywords](public/index.html:1204), [SEO](public/index.html:1234), [facts](public/index.html:1244), [links](public/index.html:1256)
+- Pembatalan memakai `state.ctrl` dan indikator sibuk yang sama dengan alur tulis; tombol panel ikut dinonaktifkan saat operasi berjalan. [Guard](public/index.html:763), [tombol panel](public/index.html:355), [`p3Request()`](public/index.html:1048)
+- Pemeriksaan URL tidak berubah: `webUrl()` menolak protokol non-HTTP(S) dan kredensial; `extractOne()` mempertahankan pagar DNS, redirect, ukuran, dan waktu. Internal Linking memvalidasi host internal terhadap domain yang dimasukkan pengguna. [`webUrl()`](server.js:52), [`p3LinkCandidates()`](server.js:1303)
+- Tidak ada HTML tak tepercaya yang dimasukkan ke DOM: panel memakai `textContent` dan elemen programatik; tautan dibatasi `http(s)` tanpa kredensial. [`p3El()`](public/index.html:1005), [`p3SafeHref()`](public/index.html:1037)
+
+### Automated test yang ditambahkan
+
+[`test/phase3.test.js`](test/phase3.test.js:1) berisi 26 tes: keywords 3 (termasuk gerbang stale saat permintaan), SERP 2, sources 9, facts 3, SEO 2 (satu unit, satu lewat rute), links 5 (termasuk `p3ApplyLinks()` dan penerapan lewat klik), gerbang stale umum 1, dan rute aksi tak dikenal 1. Fixture memakai `searchNews` dan `extractOne` tiruan tanpa panggilan keluar; tes klien memotong kode [`public/index.html`](public/index.html:1004) dan menjalankannya di VM.
+
+Run audit pada Node.js v24.22.2: `npm test` menghasilkan 73 tes, 73 lulus, 0 gagal, 0 dibatalkan, 0 dilewati. Angka itu mencakup seluruh suite, bukan hanya Phase 3.
+
+### Batas provider eksternal dan cakupan
+
+- Volume pencarian, kesulitan, peringkat absolut, dan otoritas domain tidak tersedia dari penyedia; aplikasi tidak mengarang angka itu. Setiap respons analisis membawa catatan eksplisit. [`analyzeKeywords()`](server.js:865), [`analyzeSeo()`](server.js:1282)
+- `position` pada hasil SERP adalah urutan hasil yang dikembalikan penyedia (indeks 1..n setelah penyaringan URL tidak valid), bukan peringkat absolut di mesin pencari. [Penomoran](server.js:886), [label UI](public/index.html:1096)
+- Pemetaan fakta berbasis kecocokan leksikal kata dan angka; tidak ada verifikasi kebenaran independen dan tidak ada penalaran semantik. [Catatan](server.js:1161)
+- Tidak ada integrasi CMS, penerbitan, atau webhook; keluaran tetap Markdown yang disalin atau diunduh pengguna. Pencarian kode tidak menemukan rujukan CMS, WordPress, webhook, atau publish di `server.js`, `public/index.html`, tes, maupun dokumen.
+- Halaman memakai elemen `dialog` untuk navigasi seluler dan `replaceChildren`/`AbortSignal` di alur tulis serta panel Phase 3; fallback lama tidak ditambahkan karena target halaman yang dilayani. [Dialog](public/index.html:153), [`guarded()`](public/index.html:763)
+
+### Backlog
+
+- Verifikasi browser interaktif dan enam lebar untuk panel Phase 3 belum dijalankan; bukti saat ini adalah tes otomatis dan smoke test HTTP `/api/analysis`.
+- Smoke test terhadap provider pencarian dan target ekstraksi nyata belum dicatat; semua tes Phase 3 memakai tiruan.
+- Integrasi CMS/penerbitan, verifikasi kebenaran independen, dan metrik SEO eksternal belum direncanakan sebagai fitur.
+- Temuan Fase 1 yang masih terbuka (S1 redaksi diagnostik, S3 penyimpanan password, keputusan proxy S2, matriks UI) tetap terbuka dan tidak berubah oleh Phase 3.
+- Fase 4 belum dimulai.
+
+### Koreksi klaim terhadap kode
+
+Klaim berikut ada di draf dokumentasi sebelumnya dan tidak sesuai sumber, sehingga diperbaiki:
+
+- Nomor baris bukti kode meleset. `analyzeKeywords()` ada di [server.js:787](server.js:787) sesuai, tetapi `manageSources()` di [server.js:949](server.js:949) (bukan 942), `analyzeFacts()` di [server.js:1068](server.js:1068) (bukan 1043), `analyzeSeo()` di [server.js:1189](server.js:1189) (bukan 1164), dan `analyzeLinks()` di [server.js:1365](server.js:1365) (bukan 1340). Rute `/api/analysis` ada di [server.js:1526](server.js:1526) dengan handler [`phase3()`](server.js:1414), bukan 1389/1501.
+- Bukti UI menunjuk nomor baris yang salah. Tombol `btnKeywords`, `btnSerp`, `btnSourceReview`, `btnSeo`, `btnFacts`, dan `btnLinks` ada di markup [248](public/index.html:248), [254](public/index.html:254), [260](public/index.html:260), [294](public/index.html:294), [300](public/index.html:300), dan [310](public/index.html:310); handler-nya di [1195](public/index.html:1195), [1209](public/index.html:1209), [1217](public/index.html:1217), [1225](public/index.html:1225), [1239](public/index.html:1239), dan [1249](public/index.html:1249). `btnApplyLinks` ada di markup [311](public/index.html:311) dengan handler [1261](public/index.html:1261), sedangkan `p3ApplyLinks()` di [1184](public/index.html:1184).
+- Draf lama menyebut Panel memakai `replaceChildren` dan `AbortSignal` tanpa bukti eksplisit; sudah diganti dengan rujukan elemen `dialog` dan [`guarded()`](public/index.html:763).
+- Draf lama tidak mencantumkan angka tes aktual, status per fitur, gerbang stale per aksi, dan integrasi kolom Brief Phase 2; semuanya ditambahkan di atas berdasarkan sumber.
+- Draf lama menyebut "rute lain tidak berubah" tanpa bukti; klaim dipertahankan hanya untuk rute API lama yang masih dilayani [server.js:1483](server.js:1483) sampai [server.js:1530](server.js:1530), dan tidak diklaim sebagai perubahan nol pada baris lain.
+
 ## Verifikasi fitur editorial Fase 2
 
 Preset per domain, suara merek, kerangka AI yang bisa diedit, alternatif judul, revisi paragraf, dan pembukaan versi tersedia di [editor](public/index.html:798). Aksi editorial memakai [endpoint server](server.js:641); Generate meneruskan suara merek dan kerangka ke prompt. Preset dan versi tersimpan di browser.
@@ -190,4 +249,4 @@ Bukti terbaru: `npm test` lulus 47/47, termasuk enam tes editorial. Router mock 
 - [ ] Fase 1: tambah fixture regresi, verifikasi perilaku, dan catat hasil tes sebenarnya.
 - [x] Fase 1 ditutup; hasil 41/41 dibatasi pada run yang dilaporkan dan celah dicatat dalam backlog.
 - [ ] Fase 2 diizinkan: desain responsif dan aksesibilitas sesuai kontrak.
-- [ ] Fase 3 menunggu persetujuan terpisah.
+- [x] Fase 3 diimplementasikan: enam fitur, rute `/api/analysis`, tes, dan dokumentasi.
