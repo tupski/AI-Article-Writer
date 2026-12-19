@@ -8,3 +8,6 @@ _.env
 _.env.*
 !.env.example
 !_.env.example
+
+/index.html
+/_.env.example
