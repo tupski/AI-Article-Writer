@@ -166,7 +166,7 @@ for (const [name, frames, output, error] of [
       controller.close();
     } });
     const result = runInNewContext(writeCode + '\nwrite();', {
-      $: (selector) => fields[selector.slice(1)], state: {}, localStorage: { setItem() {} },
+      $: (selector) => fields[selector.slice(1)], state: { ctrl: new AbortController() }, localStorage: { setItem() {} },
       countWords() {}, saveDraftSoon() {}, status() {}, isPreviewActive: () => false,
       AbortController, TextDecoder, sanitizeOutput, splitArticle, formatArticle,
       api: async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
@@ -174,6 +174,48 @@ for (const [name, frames, output, error] of [
     if (error) await assert.rejects(result, error);
     else await result;
     assert.equal(fields.out.value, output);
+  });
+}
+
+for (const extend of [false, true]) {
+  test(`Stop during ${extend ? 'extend' : 'generate'} restores draft and never saves live output`, async () => {
+    const original = '# Original\n\nPrior draft.\n\nEXCERPT: Summary';
+    const fields = { out: { value: original }, topic: { value: 'test' }, model: { value: 'mock' }, useSearch: { checked: false }, notes: { value: '' } };
+    const saved = new Map();
+    let timer, pagehide, seen, endRead;
+    const live = new Promise((resolve) => { seen = resolve; });
+    const state = {};
+    const $ = (selector) => fields[selector.slice(1)] ??= {};
+    const guardedCode = ui.slice(ui.indexOf('async function guarded('), ui.indexOf("$('#btnSearch').onclick"));
+    const draftCode = ui.slice(ui.indexOf('const draftFields'), ui.indexOf('\ntry {\n  const draft = JSON.parse'));
+    const run = runInNewContext(writeCode + guardedCode + draftCode + '\nsaveDraftSoon(); register(saveDraft); guarded(() => write(extend));', {
+      $, state, extend, document: {}, localStorage: { setItem: (key, value) => saved.set(key, value) },
+      register: (save) => { pagehide = save; }, setTimeout: (fn) => { timer = fn; }, clearTimeout() {},
+      countWords() { if (fields.out.value.includes('Live fragment')) seen(); },
+      status() {}, busy() {}, updateSourceCount() {}, syncTopbar() {}, isPreviewActive: () => false,
+      AbortController, TextDecoder, sanitizeOutput, splitArticle, formatArticle,
+      api: async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from(delta('Live fragment')));
+          endRead = () => controller.close();
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream' } }),
+    });
+    await live;
+    assert.match(fields.out.value, /Live fragment/);
+    assert.equal(fields.out.value.includes('Prior draft.'), extend);
+    const persisted = () => JSON.parse(saved.get('artikel-ai-draft')).out;
+    timer();
+    assert.equal(persisted(), original);
+    saved.delete('artikel-ai-draft');
+    state.ctrl.abort();
+    pagehide();
+    assert.equal(persisted(), original);
+    endRead();
+    await run;
+    assert.equal(fields.out.value, original);
+    timer();
+    assert.equal(persisted(), original);
   });
 }
 

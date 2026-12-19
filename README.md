@@ -26,7 +26,15 @@ Server membaca .env saat mulai. Variabel yang sudah ada di lingkungan proses leb
 
 ## Tulis artikel
 
+AI Editorial Studio membagi pekerjaan menjadi Brief, Riset, dan Draf. Gunakan navigasi samping atau tombol Navigasi pada layar kecil. Atur model, bahasa, gaya, dan panjang di Brief. Di Riset, pilih hingga delapan sumber dan buka cuplikan yang tersedia. Di Draf, tulis, perpanjang, edit, atau pratinjau Markdown sebelum menyalin atau mengunduhnya. Bilah atas menampilkan topik, model, status simpan lokal, dan kemajuan operasi. Stop membatalkan permintaan browser sejak tahap pencarian atau ekstraksi hingga streaming.
+
 Isi topik dan pilih model. Atur bahasa, gaya, sudut pandang, dan panjang sesuai kebutuhan. Untuk memakai berita sebagai sumber, klik **Cari berita** dan pilih hasil sebelum klik **Tulis artikel**. Draf muncul selama proses penulisan. Kamu bisa mengedit, melihat pratinjau, memperpanjang, menyalin, atau mengunduhnya sebagai Markdown.
+
+### Alur editorial
+
+Di Brief, masukkan domain di **Website**, atur preferensi dan **Suara merek**, lalu klik **Simpan preset**. Untuk memakai pengaturan yang sama lagi, pilih domain dan klik **Muat preset**. **Buat kerangka AI** mengisi kerangka yang bisa diedit sebelum menulis artikel. Generator memakai kerangka dan suara merek dari Brief.
+
+Di Draf, klik **Cari alternatif judul**, pilih judul, lalu klik **Pakai judul**. Untuk merevisi satu paragraf, letakkan kursor di paragraf dalam editor Markdown, isi instruksi jika perlu, lalu klik **Revisi paragraf di posisi kursor**. Gunakan **Simpan versi** untuk menyimpan edit manual dan **Buka versi** untuk membuka salinan lama. Riwayat menyimpan hingga 40 versi. Preset dan riwayat tersimpan di browser saat ini; tidak disinkronkan antarperangkat.
 
 ## Deploy dengan aaPanel
 

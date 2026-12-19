@@ -67,24 +67,118 @@
   .model-group, #models [role=option] { padding: 5px 10px; overflow-wrap: anywhere; }
   #models [role=option] { cursor: pointer; }
   #models [aria-selected=true] { background: var(--accent); color: var(--accent-ink); }
+  :root { color-scheme: light dark; }
+  main { max-width: 1280px; width: 100%; min-width: 0; }
+  .workspace { display: flex; align-items: flex-start; }
+  .rail { position: sticky; top: 0; flex: 0 0 14rem; padding: 24px 16px; }
+  .rail nav, #drawer nav { display: grid; gap: 6px; margin-top: 12px; }
+  .rail a, #drawer a { display: block; padding: 10px; color: var(--ink); border-radius: 6px; }
+  .rail a:hover, #drawer a:hover { background: var(--bg); }
+  .rail.collapsed { flex-basis: auto; }
+  .rail.collapsed nav { display: none; }
+  #openDrawer { display: none; }
+  #drawer { color: var(--ink); background: var(--panel); border: 1px solid var(--line); margin-inline-start: 0; width: min(18rem, 90vw); }
+  #drawer::backdrop { background: #0008; }
+  .topbar { margin-bottom: 18px; overflow-wrap: anywhere; }
+  .topbar dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 10px 0; }
+  .topbar dt, .step { color: var(--muted); font-size: 13px; }
+  .topbar dd { margin: 0; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+  .layout section { min-width: 0; margin-bottom: 0; overflow-wrap: anywhere; }
+  .layout h2 { margin: 0 0 12px; font-size: 1.2rem; }
+  .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+  .grid > *, fieldset { min-width: 0; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; padding-block: 8px; }
+  #results li { border: 1px solid var(--line); border-radius: 6px; margin-block: 8px; padding: 12px; }
+  #results li > div { min-width: 0; }
+  #out { min-height: 540px; font-family: ui-monospace, Consolas, monospace; }
+  button, input[type=text], input[type=number], select, summary,
+  .check, .rail a, #drawer a, #models [role=option] { min-height: 44px; }
+  summary { align-content: center; }
+  a[href], label:has(input[type=checkbox]) { cursor: pointer; }
+  button:not(:disabled):hover { box-shadow: inset 0 -2px currentColor; }
+  button:not(:disabled):active { transform: translateY(1px); }
+  input[type=text], input[type=number], select, textarea, button:not(.primary) {
+    border-color: var(--muted);
+  }
+  #draft .tabs { margin-block: 16px 8px; }
+  #preview { overflow-wrap: anywhere; }
+  #preview > * { max-inline-size: 72ch; margin-inline: auto; }
+  #out, #preview { min-height: clamp(19rem, 58svh, 34rem); }
+  .rail { max-height: 100vh; overflow-y: auto; }
+  #drawer { max-block-size: 100dvh; overflow-y: auto; }
+  @media (max-width: 480px) {
+    main { padding-inline: 12px; }
+    .layout section { padding: 12px; }
+    .topbar dl { gap: 8px 16px; }
+  }
+  @media (min-width: 1100px) {
+    .layout { grid-template-columns: minmax(18rem, 1fr) minmax(0, 2fr); }
+    #draft { grid-column: 2; grid-row: 1 / span 2; }
+  }
+  @media (max-width: 899px) {
+    .rail { display: none; }
+    #openDrawer { display: inline-block; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
+<div class="workspace">
+<aside class="rail" aria-label="Ruang kerja">
+  <button id="toggleRail" aria-controls="studioNav" aria-expanded="true">Tutup navigasi</button>
+  <nav id="studioNav" aria-label="Tahap editorial">
+    <a href="#brief">01 · Brief</a><a href="#research">02 · Riset</a><a href="#draft">03 · Draf</a>
+  </nav>
+</aside>
+<dialog id="drawer" aria-label="Navigasi ruang kerja">
+  <button id="closeDrawer" autofocus>Tutup navigasi</button>
+  <nav aria-label="Tahap editorial">
+    <a href="#brief">01 · Brief</a><a href="#research">02 · Riset</a><a href="#draft">03 · Draf</a>
+  </nav>
+</dialog>
 <main>
-  <h1>Artikel AI</h1>
-  <p class="sub">Cari berita terbaru, pilih sumber, lalu tulis artikel lewat router lo.</p>
-
-  <section>
+  <header class="topbar">
+    <button id="openDrawer" aria-haspopup="dialog" aria-controls="drawer">Navigasi</button>
+    <h1>AI Editorial Studio</h1>
+    <dl>
+      <div><dt>Artikel</dt><dd id="articleStatus">Tanpa judul</dd></div>
+      <div><dt>Model</dt><dd id="activeModel">Belum dipilih</dd></div>
+      <div><dt>Draf lokal</dt><dd id="saveStatus" role="status">Belum disimpan</dd></div>
+    </dl>
+    <div id="status" role="status">Siap menulis.</div>
+    <button id="btnStop" class="hidden">Stop</button>
+  </header>
+  <div class="layout">
+  <section id="brief" tabindex="-1" aria-labelledby="briefTitle">
+    <span class="step">01</span><h2 id="briefTitle">Brief artikel</h2>
     <div class="grid">
       <div class="full">
         <label for="topic">Topik artikel</label>
         <input type="text" id="topic" placeholder="mis. pelajaran dari insiden siber Mekari">
       </div>
       <div class="full">
-        <label for="query">Kata kunci cari berita (kosongkan = pakai topik)</label>
-        <input type="text" id="query" placeholder="mis. Mekari serangan siber">
+        <label for="notes">Instruksi tambahan (opsional)</label>
+        <textarea id="notes" rows="3" placeholder="Mis. fokus pada pelajaran untuk UMKM"></textarea>
+        <label for="sitePreset">Website (domain)</label>
+        <input id="sitePreset" placeholder="contoh.id" list="savedSites">
+        <datalist id="savedSites"></datalist>
+        <button id="savePreset" type="button">Simpan preset</button>
+        <button id="loadPreset" type="button">Muat preset</button>
+        <label for="brandVoice">Suara merek</label>
+        <textarea id="brandVoice" rows="3" maxlength="2000"></textarea>
+        <label for="outline">Kerangka artikel</label>
+        <textarea id="outline" rows="5" maxlength="8000"></textarea>
+        <button id="makeOutline" type="button">Buat kerangka AI</button>
       </div>
-      <div id="modelPicker">
+    </div>
+    <details id="articleSettings" open>
+      <summary>Pengaturan penulisan</summary>
+      <div class="grid">
+      <div id="modelPicker" class="full">
         <label for="model">Model</label>
         <input type="text" id="model" role="combobox" aria-autocomplete="list" aria-controls="models" aria-expanded="false" aria-describedby="modelInfo" placeholder="cari / ketik ID model" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
         <div id="models" role="listbox" aria-label="Pilihan model" hidden></div>
@@ -110,37 +204,55 @@
         <label for="words">Panjang (kata)</label>
         <input type="number" id="words" value="1200" min="200" max="5000" step="100">
       </div>
-      <div>
-        <label for="days">Berita maks. (hari lalu)</label>
-        <input type="number" id="days" value="14" min="1" max="60">
-      </div>
-      <div class="full">
-        <label for="notes">Instruksi tambahan (opsional)</label>
-        <textarea id="notes" rows="2" placeholder="mis. fokus ke pelajaran buat UMKM, akhiri dengan checklist"></textarea>
-      </div>
       <fieldset id="writingSkills" class="full hidden">
         <legend>Skill penulisan (opsional, maksimal lima)</legend>
         <div id="skillOptions"></div>
       </fieldset>
-    </div>
+      </div>
+    </details>
+  </section>
+  <section id="research" tabindex="-1" aria-labelledby="researchTitle">
+    <span class="step">02</span><h2 id="researchTitle">Riset sumber</h2>
+    <label for="query">Kata kunci (kosongkan untuk memakai topik)</label>
+    <input type="text" id="query">
+    <details>
+      <summary>Filter riset</summary>
+      <label for="days">Berita maks. (hari lalu)</label>
+      <input type="number" id="days" value="14" min="1" max="60">
+    </details>
     <div class="row">
       <label class="check"><input type="checkbox" id="useSearch" checked> Pakai berita terbaru</label>
       <button id="btnSearch">Cari berita</button>
-      <button id="btnGen" class="primary">Tulis artikel</button>
-      <button id="btnExtend" type="button" disabled>Perpanjang</button>
-      <button id="btnStop" class="hidden">Stop</button>
     </div>
-    <div id="status" role="status"></div>
-    <ul id="results"></ul>
+    <p id="sourceCount" role="status">Belum ada hasil. Cari berita untuk memilih sumber.</p>
+    <ul id="results" aria-describedby="sourceCount"></ul>
   </section>
 
-  <section>
+  <section id="draft" tabindex="-1" aria-labelledby="draftTitle">
+    <span class="step">03</span><h2 id="draftTitle">Draf Markdown</h2>
+    <div class="row">
+      <button id="btnGen" class="primary">Tulis artikel</button>
+      <button id="btnExtend" type="button" disabled>Perpanjang</button>
+    </div>
     <div class="row tabs" role="tablist" aria-label="Mode tampilan hasil">
       <button type="button" id="tabEdit" role="tab" aria-selected="true" aria-controls="out">Edit</button>
       <button type="button" id="tabPreview" role="tab" aria-selected="false" aria-controls="preview">Preview</button>
     </div>
     <label for="out">Hasil (bisa diedit)</label>
     <textarea id="out" spellcheck="false"></textarea>
+    <div>
+      <button id="makeTitles" type="button">Cari alternatif judul</button>
+      <label for="titleOptions">Alternatif judul</label>
+      <select id="titleOptions"></select>
+      <button id="applyTitle" type="button">Pakai judul</button>
+      <label for="revisionNotes">Instruksi revisi paragraf</label>
+      <input id="revisionNotes" maxlength="2000" placeholder="Mis. ringkas tanpa mengurangi fakta">
+      <button id="reviseParagraph" type="button">Revisi paragraf di posisi kursor</button>
+      <label for="historyVersion">Riwayat artikel dan versi</label>
+      <select id="historyVersion"></select>
+      <button id="saveVersion" type="button">Simpan versi</button>
+      <button id="openVersion" type="button">Buka versi</button>
+    </div>
     <div id="preview" class="hidden" role="tabpanel" aria-labelledby="tabPreview" tabindex="0"></div>
     <div class="row">
       <button id="btnCopy" type="button">Salin</button>
@@ -148,13 +260,36 @@
       <span class="count" id="count">0 kata</span>
     </div>
   </section>
+  </div>
 </main>
+</div>
 
 <script src="/article-sanitizer.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const state = { results: [], ctrl: null };
 let pw = localStorage.getItem('artikel-ai-pw') || '';
+
+const drawer = $('#drawer');
+const mobileNav = matchMedia('(max-width: 899px)');
+$('#openDrawer').onclick = () => drawer.showModal();
+$('#closeDrawer').onclick = () => drawer.close();
+mobileNav.addEventListener('change', () => { if (!mobileNav.matches && drawer.open) drawer.close(); });
+$('#toggleRail').onclick = (event) => {
+  const collapsed = $('.rail').classList.toggle('collapsed');
+  event.currentTarget.setAttribute('aria-expanded', String(!collapsed));
+  event.currentTarget.textContent = collapsed ? 'Buka navigasi' : 'Tutup navigasi';
+};
+for (const link of document.querySelectorAll('.rail a, #drawer a')) {
+  link.addEventListener('click', () => {
+    if (drawer.open) drawer.close();
+    $(link.hash).focus({ preventScroll: true });
+  });
+}
+function syncTopbar() {
+  $('#articleStatus').textContent = $('#topic').value.trim() || 'Tanpa judul';
+  $('#activeModel').textContent = $('#model').value.trim() || 'Belum dipilih';
+}
 
 function status(msg, err) { const el = $('#status'); el.textContent = msg || ''; el.className = err ? 'err' : ''; }
 function busy(on) {
@@ -211,6 +346,7 @@ function setTab(mode) {
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-App-Password': pw, ...(opts.headers || {}) } });
+  opts.signal?.throwIfAborted();
   if (r.status === 401) {
     pw = prompt('Password:') || '';
     localStorage.setItem('artikel-ai-pw', pw);
@@ -331,8 +467,8 @@ async function loadModels() {
   try {
     const r = await api('/api/models');
     if (!r.ok) throw new Error('Gagal memuat model');
-    const { models } = await r.json();
-    if (!Array.isArray(models)) throw new Error('Daftar model tidak valid');
+    const { models, error } = await r.json();
+    if (error || !Array.isArray(models)) throw new Error('Daftar model tidak valid');
     modelIds = [...new Set(models.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))];
     modelFailed = false;
   } catch {
@@ -378,11 +514,19 @@ async function init() {
       if (!modelInput.value && !modelQuery) modelInput.value = cfg.model || '';
     }
   } catch {}
+  syncTopbar();
   await loading;
 }
 
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : 'tanggal ?';
 
+const MAX_SOURCES = 8;
+function updateSourceCount() {
+  const boxes = [...document.querySelectorAll('#results input')];
+  const selected = boxes.filter((box) => box.checked).length;
+  for (const box of boxes) box.disabled = Boolean(state.ctrl) || (!box.checked && selected >= MAX_SOURCES);
+  $('#sourceCount').textContent = boxes.length ? `${selected} / ${MAX_SOURCES} sumber dipilih.` : 'Belum ada hasil. Cari berita untuk memilih sumber.';
+}
 function renderResults() {
   const ul = $('#results');
   ul.replaceChildren();
@@ -401,9 +545,19 @@ function renderResults() {
     const meta = Object.assign(document.createElement('div'), { className: 'res-meta', textContent: details.join(' · ') });
     box.append(a, meta);
     if (r.snippet) box.append(Object.assign(document.createElement('div'), { className: 'res-snip', textContent: r.snippet.slice(0, 200) }));
+    if (r.snippet) {
+      const preview = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Lihat cuplikan sumber';
+      const text = document.createElement('p');
+      text.textContent = r.snippet;
+      preview.append(summary, text);
+      box.append(preview);
+    }
     li.append(cb, box);
     ul.append(li);
   });
+  updateSourceCount();
 }
 
 async function doSearch() {
@@ -412,8 +566,10 @@ async function doSearch() {
   state.results = [];
   renderResults();
   status('Mencari berita…');
-  const r = await api('/api/search', { method: 'POST', body: JSON.stringify({ q, lang: $('#lang').value, days: +$('#days').value || 14 }) });
+  const signal = state.ctrl.signal;
+  const r = await api('/api/search', { method: 'POST', signal, body: JSON.stringify({ q, lang: $('#lang').value, days: +$('#days').value || 14 }) });
   const j = await r.json();
+  signal.throwIfAborted();
   if (!r.ok) throw new Error(j.error || 'Pencarian gagal');
   state.results = j.results;
   renderResults();
@@ -424,7 +580,7 @@ async function doSearch() {
 }
 
 function picked() {
-  return [...document.querySelectorAll('#results input:checked')].map((c) => state.results[+c.dataset.i]);
+  return [...document.querySelectorAll('#results input:checked')].slice(0, MAX_SOURCES).map((c) => state.results[+c.dataset.i]);
 }
 
 function updateStreamView(update) {
@@ -436,6 +592,7 @@ function updateStreamView(update) {
 }
 
 async function write(extend = false) {
+  const signal = state.ctrl.signal;
   const out = $('#out');
   const article = out.value;
   const topic = $('#topic').value.trim();
@@ -450,17 +607,17 @@ async function write(extend = false) {
     const chosen = picked();
     if (!chosen.length) throw new Error('Centang minimal satu sumber, atau matikan "Pakai berita terbaru"');
     status('Mengambil isi artikel sumber…');
-    const r = await api('/api/extract', { method: 'POST', body: JSON.stringify({ urls: chosen.map((c) => c.url) }) });
+    const r = await api('/api/extract', { method: 'POST', signal, body: JSON.stringify({ urls: chosen.map((c) => c.url) }) });
     const ex = (await r.json()).results || [];
+    signal.throwIfAborted();
     sources = chosen.map((c, i) => ({ ...c, text: ex[i]?.text || '' }));
     const full = sources.filter((s) => s.text.length > 200).length;
     status(`Sumber siap: ${full} dengan isi lengkap, ${sources.length - full} hanya judul/cuplikan. Menulis…`);
   } else status('Menulis…');
 
-  state.ctrl = new AbortController();
   const r = await api('/api/generate', {
-    method: 'POST', signal: state.ctrl.signal,
-    body: JSON.stringify({ topic, model, sources, skills: state.skills, lang: $('#lang').value, tone: $('#tone').value, angle: $('#angle').value || 'praktis', words: +$('#words').value || 1200, notes: $('#notes').value.trim(), enforce: true, articleFormat: 'excerpt', autoExtend: !extend, ...(extend ? { mode: 'extend', article } : {}) }),
+    method: 'POST', signal,
+    body: JSON.stringify({ topic, model, sources, skills: state.skills, lang: $('#lang').value, tone: $('#tone').value, angle: $('#angle').value || 'praktis', words: +$('#words').value || 1200, notes: $('#notes').value.trim(), brandVoice: $('#brandVoice')?.value, outline: $('#outline')?.value, enforce: true, articleFormat: 'excerpt', autoExtend: !extend, ...(extend ? { mode: 'extend', article } : {}) }),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Generate gagal');
 
@@ -492,6 +649,7 @@ async function write(extend = false) {
     let ended = false;
     while (!ended) {
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       buf += done ? dec.decode() + '\n\n' : dec.decode(value, { stream: true });
       const events = buf.split(/\r?\n\r?\n/);
       buf = events.pop();
@@ -511,38 +669,65 @@ async function write(extend = false) {
         if (typeof text === 'string') append(text);
       }
       if (!final && output.trim()) updateStreamView(() => {
+        state.previewBase ??= out.value;
         if (extend) {
           const base = splitArticle(article);
           out.value = formatArticle({ ...base, body: [base.body, splitArticle(output).body].filter(Boolean).join('\n\n') });
         } else out.value = output;
         countWords();
       });
-      saveDraftSoon();
       if (done) break;
     }
   } finally { await reader.cancel().catch(() => {}); }
+  signal.throwIfAborted();
   if (!final && !output.trim()) throw new Error('Router tidak menghasilkan teks artikel.');
   updateStreamView(() => {
     out.value = formatArticle(splitArticle(sanitizeOutput(final?.article ?? out.value)));
     countWords();
   });
+  state.previewBase = undefined;
   saveDraftSoon();
   const warning = [final?.warning, final?.violations?.length ? `Pelanggaran tersisa: ${final.violations.join('; ')}.` : ''].filter(Boolean).join(' ');
-  status(warning || 'Selesai.', Boolean(warning));
+  const historySaved = state.recordVersion?.(article, 'Draf sebelumnya') !== false && state.recordVersion?.(out.value, extend ? 'Perpanjangan' : 'Artikel baru') !== false;
+  status([warning, historySaved ? '' : 'Riwayat gagal disimpan.'].filter(Boolean).join(' ') || 'Selesai.', Boolean(warning) || !historySaved);
 }
 
 async function guarded(fn) {
+  if (state.ctrl) return;
+  const trigger = document.activeElement;
+  state.ctrl = new AbortController();
   busy(true);
+  updateSourceCount();
   try { await fn(); }
-  catch (e) { if (e.name === 'AbortError') status('Dihentikan.'); else status(e.message, true); }
-  finally { busy(false); state.ctrl = null; countWords(); }
+  catch (e) { if (state.ctrl.signal.aborted) status('Dihentikan.'); else status(e.message, true); }
+  finally {
+    if (state.previewBase !== undefined) {
+      if (state.ctrl.signal.aborted) {
+        $('#out').value = state.previewBase;
+        countWords();
+      }
+      state.previewBase = undefined;
+      saveDraftSoon();
+    }
+    const restoreFocus = document.activeElement === $('#btnStop');
+    state.ctrl = null;
+    busy(false);
+    updateSourceCount();
+    if (restoreFocus) (trigger?.disabled ? $('#btnGen') : trigger)?.focus();
+  }
 }
 
 $('#btnSearch').onclick = () => guarded(doSearch);
 $('#btnGen').onclick = () => guarded(write);
 $('#btnStop').onclick = () => state.ctrl?.abort();
-$('#topic').addEventListener('input', () => { state.results = []; $('#results').innerHTML = ''; });
-$('#query').addEventListener('input', () => { state.results = []; $('#results').innerHTML = ''; });
+$('#results').addEventListener('change', updateSourceCount);
+for (const id of ['topic', 'query', 'lang', 'days', 'useSearch']) {
+  $('#' + id).addEventListener('input', () => {
+    state.ctrl?.abort();
+    state.results = [];
+    renderResults();
+  });
+}
 $('#out').addEventListener('input', countWords);
 function legacyCopy(text) {
   const prevFocus = document.activeElement;
@@ -577,9 +762,11 @@ $('#btnDl').onclick = () => {
   a.click(); URL.revokeObjectURL(a.href);
 };
 
-const draftFields = ['topic', 'query', 'lang', 'days', 'useSearch', 'model', 'tone', 'angle', 'words', 'notes', 'out'];
+const draftFields = ['topic', 'query', 'lang', 'days', 'useSearch', 'model', 'tone', 'angle', 'words', 'notes', 'out', 'sitePreset', 'brandVoice', 'outline'];
 let draftTimer;
 function saveDraftSoon() {
+  syncTopbar();
+  $('#saveStatus').textContent = 'Perubahan belum disimpan';
   clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDraft, 250);
 }
@@ -587,10 +774,11 @@ function saveDraft() {
   try {
     const draft = Object.fromEntries(draftFields.map((id) => {
       const el = $('#' + id);
-      return [id, el.type === 'checkbox' ? el.checked : el.value];
+      return [id, id === 'out' ? state.previewBase ?? el.value : el.type === 'checkbox' ? el.checked : el.value];
     }));
     localStorage.setItem('artikel-ai-draft', JSON.stringify(draft));
-  } catch {}
+    $('#saveStatus').textContent = 'Tersimpan di perangkat ini';
+  } catch { $('#saveStatus').textContent = 'Gagal menyimpan draf lokal'; }
 }
 try {
   const draft = JSON.parse(localStorage.getItem('artikel-ai-draft') || '{}');
@@ -607,6 +795,138 @@ for (const id of draftFields) {
 window.addEventListener('pagehide', saveDraft);
 $('#words').addEventListener('input', countWords);
 $('#btnExtend').onclick = () => guarded(() => write(true));
+const editorialFields = ['lang', 'tone', 'angle', 'words', 'notes', 'brandVoice'];
+function localRecord(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+function localWrite(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { status('Penyimpanan lokal gagal.', true); return false; }
+}
+const presets = new Map(Object.entries(localRecord('artikel-ai-presets', {})));
+const versions = localRecord('artikel-ai-versions', []);
+const out = $('#out');
+const field = (id) => $('#' + id);
+function options(id, items) {
+  field(id).replaceChildren(...items.map(([label, value]) => new Option(label, value)));
+}
+function siteDomain() {
+  const domain = $('#sitePreset').value.trim().toLowerCase().replace(/\.$/, '');
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(domain) || domain.length > 253) throw new Error('Masukkan domain website, mis. contoh.id.');
+  return domain;
+}
+function refreshSites() { options('savedSites', [...presets.keys()].sort().map((site) => [site, site])); }
+function refreshVersions() { options('historyVersion', versions.map(({ label }, index) => [label, index])); }
+function rememberVersion(markdown, kind) {
+  if (!markdown.trim() || versions[0]?.markdown === markdown) return true;
+  const title = markdown.match(/^#\s+(.+)/m)?.[1] || $('#topic').value || 'Tanpa judul';
+  const entry = { markdown, label: `${title.slice(0, 70)} · ${kind} · ${new Date().toLocaleString('id-ID')}` };
+  const next = [entry, ...versions].slice(0, 40);
+  if (!localWrite('artikel-ai-versions', next)) return false;
+  versions.splice(0, versions.length, ...next);
+  refreshVersions();
+  return true;
+}
+function changeArticle(markdown, kind) {
+  if (!rememberVersion(out.value, 'Sebelum perubahan') || !rememberVersion(markdown, kind)) return;
+  out.value = markdown;
+  countWords();
+  if (isPreviewActive()) renderPreview();
+  saveDraftSoon();
+  status('Versi tersimpan.');
+}
+function editorialButton(id, fn) {
+  field(id).onclick = () => { if (!state.ctrl) { try { fn(); } catch (err) { status(err.message, true); } } };
+}
+editorialButton('savePreset', () => {
+  const domain = siteDomain();
+  const preset = Object.fromEntries(editorialFields.map((id) => [id, field(id).value]));
+  const next = new Map(presets).set(domain, preset);
+  if (!localWrite('artikel-ai-presets', Object.fromEntries(next))) return;
+  presets.set(domain, preset);
+  refreshSites();
+  status(`Preset ${domain} tersimpan.`);
+});
+editorialButton('loadPreset', () => {
+  const preset = presets.get(siteDomain());
+  if (!preset) throw new Error('Preset website belum ada.');
+  for (const id of editorialFields) if (typeof preset[id] === 'string') field(id).value = preset[id];
+  $('#lang').dispatchEvent(new Event('input'));
+  countWords();
+  saveDraftSoon();
+  status('Preset dimuat.');
+});
+async function requestEditorial(action, data) {
+  const model = $('#model').value.trim();
+  if (!model) throw new Error('Pilih model dulu.');
+  const signal = state.ctrl.signal;
+  status('Meminta bantuan editorial…');
+  const response = await api('/api/editorial', { method: 'POST', signal, body: JSON.stringify({ action, model, topic: $('#topic').value, lang: $('#lang').value, brandVoice: $('#brandVoice').value, notes: $('#notes').value, ...data }) });
+  const result = await response.json();
+  signal.throwIfAborted();
+  if (!response.ok) throw new Error(result.error || 'Permintaan editorial gagal.');
+  return result;
+}
+$('#makeOutline').onclick = () => guarded(async () => {
+  const before = $('#outline').value;
+  const { text } = await requestEditorial('outline');
+  if ($('#outline').value !== before) throw new Error('Kerangka sudah berubah. Ulangi permintaan.');
+  $('#outline').value = text;
+  saveDraftSoon();
+  status('Kerangka siap diedit.');
+});
+let titleSource;
+$('#makeTitles').onclick = () => guarded(async () => {
+  const article = out.value;
+  const { titles } = await requestEditorial('titles', { article });
+  titleSource = article;
+  options('titleOptions', titles.map((title) => [title, title]));
+  status('Pilihan judul siap.');
+});
+editorialButton('applyTitle', () => {
+  const title = $('#titleOptions').value;
+  if (!title || titleSource !== out.value) throw new Error('Minta alternatif untuk draf saat ini.');
+  const article = out.value;
+  changeArticle(/^# [^\r\n]+/.test(article) ? article.replace(/^# [^\r\n]+/, () => `# ${title}`) : `# ${title}\n\n${article}`, 'Judul');
+});
+function paragraphAt(markdown, position) {
+  let fence = '', range = null, offset = 0;
+  for (const line of markdown.match(/[^\n]*\n|[^\n]+$/g) || []) {
+    const text = line.replace(/\r?\n$/, '');
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    const boundary = fence || marker || !text.trim() || /^(?: {4}|\t|\s*(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|(?:META|EXCERPT):|\||(?:[-=*]_?\s*){3,}$))/i.test(text);
+    if (boundary) {
+      if (range && position >= range.start && position <= range.end) return range;
+      range = null;
+      if (!fence && marker) fence = marker[1];
+      else if (fence && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = '';
+    } else {
+      if (!range) range = { start: offset + text.length - text.trimStart().length, end: offset };
+      range.end = offset + text.trimEnd().length;
+    }
+    offset += line.length;
+  }
+  return range && position >= range.start && position <= range.end ? range : null;
+}
+$('#reviseParagraph').onclick = () => guarded(async () => {
+  const article = out.value;
+  const range = paragraphAt(article, out.selectionStart);
+  if (!range || out.selectionEnd > range.end) throw new Error('Letakkan kursor di satu paragraf prosa pada editor.');
+  const paragraph = article.slice(range.start, range.end);
+  if (paragraph.length > 8000) throw new Error('Paragraf terlalu panjang.');
+  const { text } = await requestEditorial('revise', { paragraph, notes: $('#revisionNotes').value });
+  if (out.value !== article) throw new Error('Draf berubah selama revisi. Ulangi permintaan.');
+  changeArticle(article.slice(0, range.start) + text + article.slice(range.end), 'Revisi paragraf');
+});
+editorialButton('saveVersion', () => { if (out.value.trim() && rememberVersion(out.value, 'Manual')) status('Versi tersimpan.'); });
+editorialButton('openVersion', () => {
+  const selected = versions[$('#historyVersion').value];
+  if (selected) changeArticle(selected.markdown, 'Dibuka ulang');
+});
+state.recordVersion = rememberVersion;
+refreshSites();
+refreshVersions();
 loadWritingSkills();
 countWords();
 init();

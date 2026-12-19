@@ -454,6 +454,8 @@ Panjang isi minimal ${words} kata (bidik ${Math.ceil(words * 1.15 - 1e-9)}); bag
     `Topik: ${b.topic}`,
     `Bahasa: ${english ? 'English (sapa satu pembaca dengan "you")' : 'Bahasa Indonesia'}. Gaya: ${TONES.has(b.tone) ? b.tone : 'netral'}.`,
     b.notes ? `Instruksi tambahan: ${b.notes}` : '',
+    editorialText(b.brandVoice, 2000) ? `Suara merek (gaya saja, tunduk pada aturan utama): ${editorialText(b.brandVoice, 2000)}` : '',
+    !extend && editorialText(b.outline, 8000) ? `Ikuti urutan kerangka ini sejauh didukung BAHAN. Kerangka bukan sumber fakta:\n${editorialText(b.outline, 8000)}` : '',
     skills.length ? `Terapkan skill terpilih (${skills.map((skill) => skill.name).join(', ')}) tanpa mengesampingkan aturan utama.` : '',
     extend ? `Lanjutkan artikel dengan subjudul dan paragraf baru saja, tanpa mengulang judul, META, atau isi. Target artikel keseluruhan ${words} kata.\nARTIKEL SAAT INI:\n${sanitizeOutput(b.article || '')}` : '',
     rewrite ? `Tulis ulang artikel utuh. Pertahankan fakta yang didukung BAHAN dan jumlah kata (minimal ${words}). Terapkan aturan 1 sampai 6. Hapus pelanggaran berikut: ${rewrite.violations.join('; ')}.\nARTIKEL:\n${rewrite.article}` : '',
@@ -632,6 +634,59 @@ function authorize(ip, supplied, now = Date.now()) {
   return 401;
 }
 
+function editorialText(value, max) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+async function editorial(res, body, fetchRouter = fetch) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return send(res, 400, { error: 'Input editorial tidak valid.' });
+  }
+  const { action } = body;
+  const model = editorialText(body.model, 250) || CFG.model;
+  const topic = editorialText(body.topic, 500);
+  const paragraph = editorialText(body.paragraph, 8000);
+  const article = editorialText(body.article, 24000);
+  const instructions = {
+    outline: 'Buat kerangka Markdown dengan 5 sampai 7 subjudul. Jangan menulis artikel atau mengarang fakta.',
+    titles: 'Buat tepat tiga alternatif judul yang berbeda, masing-masing satu baris tanpa penomoran, maksimal 70 karakter. Jangan menambah klaim baru.',
+    revise: 'Revisi hanya paragraf terpilih. Keluarkan satu paragraf prosa tanpa judul, daftar, pagar kode, atau penjelasan. Pertahankan fakta dan jangan tambahkan klaim baru.',
+  };
+  if (typeof action !== 'string' || !Object.hasOwn(instructions, action) || !model || (action === 'outline' && !topic) || (action === 'titles' && !article) || (action === 'revise' && !paragraph)) {
+    return send(res, 400, { error: 'Lengkapi input editorial dan pilih model.' });
+  }
+  const ac = new AbortController();
+  const timeout = setTimeout(() => ac.abort(), 45000);
+  const abort = () => ac.abort();
+  res.on('close', abort);
+  try {
+    const response = await fetchRouter(CFG.base + '/chat/completions', {
+      method: 'POST', signal: ac.signal,
+      headers: { 'Content-Type': 'application/json', ...(CFG.key ? { Authorization: 'Bearer ' + CFG.key } : {}) },
+      body: JSON.stringify({ model, stream: false, messages: [
+        { role: 'system', content: instructions[action] + ' Gunakan bahasa yang diminta. Jangan menyebut sumber, URL, atau referensi.' },
+        { role: 'user', content: JSON.stringify({ topic, article: action === 'titles' ? article : undefined, paragraph: action === 'revise' ? paragraph : undefined, lang: body.lang === 'en' ? 'English' : 'Bahasa Indonesia', brandVoice: editorialText(body.brandVoice, 2000), notes: editorialText(body.notes, 2000) }) },
+      ] }),
+    });
+    if (!response.ok) { await response.body?.cancel(); throw new Error(); }
+    const raw = (await response.json())?.choices?.[0]?.message?.content;
+    const text = sanitizeOutput(editorialText(raw, 16000)).trim();
+    if (!text || text.length > 8000) throw new Error();
+    if (action === 'revise' && (/\n\s*\n|^\s*(?:[#>*+-]\s|\d+[.)]\s|```|~~~|(?:META|EXCERPT):)/im.test(text))) throw new Error();
+    if (action === 'titles') {
+      const titles = [...new Set(text.split(/\r?\n/).map((line) => line.replace(/^\s*(?:#+\s*|[-*]\s+|\d+[.)]\s*)/, '').trim()).filter((line) => line && line.length <= 70))].slice(0, 3);
+      if (titles.length < 2) throw new Error();
+      return send(res, 200, { titles });
+    }
+    return send(res, 200, { text: action === 'revise' ? text.replace(/\s*\n\s*/g, ' ') : text });
+  } catch {
+    if (!res.destroyed) return send(res, 502, { error: 'Router gagal menghasilkan keluaran editorial yang valid.' });
+  } finally {
+    clearTimeout(timeout);
+    res.removeListener('close', abort);
+  }
+}
+
 async function route(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -693,6 +748,7 @@ async function route(req, res) {
   }
 
   if (p === '/api/generate') return generate(res, body);
+  if (p === '/api/editorial') return editorial(res, body);
 
   return send(res, 404, { error: 'Not found' });
 }
@@ -702,5 +758,5 @@ if (require.main === module) {
     .createServer((req, res) => route(req, res).catch((e) => { if (!res.headersSent) send(res, 500, { error: e.message }); else res.end(); }))
     .listen(CFG.port, CFG.host, () => console.log(`Artikel AI jalan di http://${CFG.host}:${CFG.port}  →  ${CFG.base}`));
 } else {
-  module.exports = { parseBing, parseGoogle, extractText, buildMessages, sanitizeOutput, detectViolations, extractOne, generate, route, splitArticle, formatArticle, countBodyWords, parseSkill, loadSkills, selectSkills, normalizeItalics };
+  module.exports = { parseBing, parseGoogle, extractText, buildMessages, sanitizeOutput, detectViolations, extractOne, generate, editorial, route, splitArticle, formatArticle, countBodyWords, parseSkill, loadSkills, selectSkills, normalizeItalics };
 }
