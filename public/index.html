@@ -140,6 +140,29 @@
   .badge.fail { color: var(--warn); font-weight: 600; }
   .link-check { display: flex; gap: 8px; align-items: flex-start; }
   .link-check input { margin-top: 4px; }
+  input[type=password], input[type=date], input[type=datetime-local], input[type=url] {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--bg); color: var(--ink); font: inherit; min-height: 44px;
+  }
+  #automation, #publishing, #usage { grid-column: 1 / -1; }
+  .p4-status { font-size: 13px; color: var(--muted); margin: 8px 0 0; min-height: 18px; overflow-wrap: anywhere; }
+  .p4-status.err, .meta.err, .p4-meta.err { color: var(--warn); }
+  .p4-list { display: grid; gap: 10px; margin-top: 10px; }
+  .p4-item { border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-width: 0; }
+  .p4-item h4 { margin: 0 0 6px; font-size: 0.95rem; overflow-wrap: anywhere; }
+  .p4-meta { color: var(--muted); font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
+  .p4-table-wrap { overflow-x: auto; max-width: 100%; margin-top: 8px; }
+  .p4-progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 6px 0; }
+  .p4-progress > span { display: block; height: 100%; background: var(--accent); width: 0; }
+  .p4-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .p4-actions button { padding: 6px 10px; font-size: 13px; }
+  .p4-item > details { margin-top: 8px; }
+  .p4-inline { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px; }
+  .p4-stages { padding-inline-start: 1.2em; margin: 8px 0; font-size: 13px; }
+  .badge.pending, .badge.approved { color: var(--muted); }
+  .badge.running, .badge.publishing { color: var(--accent); }
+  .badge.completed, .badge.published, .badge.scheduled { color: var(--ok); }
+  .badge.failed, .badge.needs-reconcile, .badge.cancelled { color: var(--warn); }
 </style>
 </head>
 <body>
@@ -148,12 +171,14 @@
   <button id="toggleRail" aria-controls="studioNav" aria-expanded="true">Tutup navigasi</button>
   <nav id="studioNav" aria-label="Tahap editorial">
     <a href="#brief">01 · Brief</a><a href="#research">02 · Riset</a><a href="#draft">03 · Draf</a>
+    <a href="#automation">04 · Otomasi</a><a href="#publishing">05 · Publikasi</a><a href="#usage">06 · Biaya</a>
   </nav>
 </aside>
 <dialog id="drawer" aria-label="Navigasi ruang kerja">
   <button id="closeDrawer" autofocus>Tutup navigasi</button>
   <nav aria-label="Tahap editorial">
     <a href="#brief">01 · Brief</a><a href="#research">02 · Riset</a><a href="#draft">03 · Draf</a>
+    <a href="#automation">04 · Otomasi</a><a href="#publishing">05 · Publikasi</a><a href="#usage">06 · Biaya</a>
   </nav>
 </dialog>
 <main>
@@ -317,6 +342,192 @@
       <button id="btnCopy" type="button">Salin</button>
       <button id="btnDl" type="button">Unduh .md</button>
       <span class="count" id="count">0 kata</span>
+    </div>
+  </section>
+
+  <section id="automation" tabindex="-1" aria-labelledby="automationTitle">
+    <span class="step">04</span><h2 id="automationTitle">Otomasi</h2>
+    <p class="p4-meta" id="p4AutomationStatus" role="status">Memuat status otomasi…</p>
+    <div class="p3" id="p4BulkPanel">
+      <h3>Bulk Generator</h3>
+      <p class="p4-meta">Satu kata kunci per baris. Memakai Brief dari panel 01 dan/atau default situs. Maksimal sesuai batas server.</p>
+      <div class="grid">
+        <div class="full">
+          <label for="p4BulkKeywords">Daftar kata kunci</label>
+          <textarea id="p4BulkKeywords" rows="5" placeholder="cloud backup untuk UMKM&#10;keamanan email kantor"></textarea>
+        </div>
+        <div>
+          <label for="p4BulkSite">Situs (opsional)</label>
+          <select id="p4BulkSite"><option value="">Tanpa situs</option></select>
+        </div>
+        <div>
+          <label for="p4BulkMode">Jenis</label>
+          <select id="p4BulkMode">
+            <option value="generate">Generate artikel</option>
+            <option value="workflow">Workflow otomasi</option>
+          </select>
+        </div>
+        <div class="full">
+          <label class="check"><input type="checkbox" id="p4BulkUseBrief" checked> Pakai Brief dari panel 01 (model, bahasa, gaya, panjang, catatan, suara merek, kerangka, skill)</label>
+        </div>
+      </div>
+      <div class="row"><button id="p4BulkSubmit" type="button" class="primary">Buat antrean</button></div>
+      <p class="p4-status" id="p4BulkStatus" role="status"></p>
+    </div>
+    <div class="p3" id="p4JobsPanel">
+      <h3>Job Queue</h3>
+      <div class="p4-inline">
+        <div>
+          <label for="p4JobStatus">Filter status</label>
+          <select id="p4JobStatus">
+            <option value="">Semua</option>
+            <option value="pending">pending</option>
+            <option value="running">running</option>
+            <option value="completed">completed</option>
+            <option value="failed">failed</option>
+            <option value="cancelled">cancelled</option>
+            <option value="awaiting-approval">awaiting-approval</option>
+            <option value="publishing">publishing</option>
+            <option value="needs-reconcile">needs-reconcile</option>
+          </select>
+        </div>
+        <div>
+          <label for="p4JobBatch">Batch ID (opsional)</label>
+          <input type="text" id="p4JobBatch" placeholder="batch_...">
+        </div>
+      </div>
+      <div class="row">
+        <button id="p4JobsRefresh" type="button">Muat ulang job</button>
+        <span class="p4-meta" id="p4JobsStatus" role="status"></span>
+      </div>
+      <div id="p4JobList" class="p4-list"></div>
+    </div>
+    <div class="p3" id="p4WorkflowPanel">
+      <h3>Workflow Otomasi</h3>
+      <p class="p4-meta">Tahap: research → outline → generate → seo → review → publish. Publish hanya berjalan setelah persetujuan manusia.</p>
+      <div class="row">
+        <button id="p4WorkflowRefresh" type="button">Muat ulang workflow</button>
+        <span class="p4-meta" id="p4WorkflowStatus" role="status"></span>
+      </div>
+      <div id="p4WorkflowList" class="p4-list"></div>
+    </div>
+  </section>
+
+  <section id="publishing" tabindex="-1" aria-labelledby="publishingTitle">
+    <span class="step">05</span><h2 id="publishingTitle">Publikasi</h2>
+    <div class="p3" id="p4SitesPanel">
+      <h3>Multi-Site Management</h3>
+      <p class="p4-meta">Kredensial WordPress hanya disimpan di server. Kata sandi aplikasi bersifat tulis-saja, tidak pernah ditampilkan ulang, dan tidak disimpan di localStorage. Gunakan HTTPS; HTTP ditolak kecuali server mengizinkan secara eksplisit.</p>
+      <div class="grid">
+        <div><label for="p4SiteName">Nama situs</label><input type="text" id="p4SiteName" maxlength="120"></div>
+        <div><label for="p4SiteUrl">URL situs</label><input type="url" id="p4SiteUrl" placeholder="https://contoh.id"></div>
+        <div><label for="p4SiteUsername">Username WordPress</label><input type="text" id="p4SiteUsername" maxlength="120" autocomplete="off"></div>
+        <div>
+          <label for="p4SitePassword">Kata sandi aplikasi (kosongkan saat edit untuk mempertahankan)</label>
+          <input type="password" id="p4SitePassword" maxlength="200" autocomplete="new-password">
+        </div>
+        <div>
+          <label for="p4SiteDefaultStatus">Status default</label>
+          <select id="p4SiteDefaultStatus"><option value="draft">draft</option><option value="publish">publish</option></select>
+        </div>
+        <div><label for="p4SiteCategoryIds">Kategori default (ID, pisahkan koma)</label><input type="text" id="p4SiteCategoryIds" placeholder="1, 2"></div>
+        <div><label for="p4SiteTags">Tag default (pisahkan koma)</label><input type="text" id="p4SiteTags"></div>
+        <div><label for="p4SiteAuthorId">Author ID default (opsional)</label><input type="number" id="p4SiteAuthorId" min="1" step="1"></div>
+        <div><label for="p4SiteModel">Model default (opsional)</label><input type="text" id="p4SiteModel" maxlength="250"></div>
+        <div><label for="p4SiteLang">Bahasa default</label><select id="p4SiteLang"><option value="id">Indonesia</option><option value="en">English</option></select></div>
+        <div><label for="p4SiteTone">Gaya default</label><select id="p4SiteTone"><option value="netral">Netral</option><option value="santai">Santai</option><option value="formal">Formal</option><option value="opini">Opini</option></select></div>
+        <div><label for="p4SiteAngle">Sudut pandang default</label><select id="p4SiteAngle"><option value="praktis">Praktis</option><option value="berita">Berita</option></select></div>
+        <div><label for="p4SiteWords">Panjang default (kata)</label><input type="number" id="p4SiteWords" min="200" max="5000" step="100" value="1200"></div>
+        <div><label for="p4SiteArticleFormat">Format artikel</label><select id="p4SiteArticleFormat"><option value="excerpt">excerpt</option><option value="meta">meta</option></select></div>
+        <div class="full"><label for="p4SiteBrandVoice">Suara merek default</label><textarea id="p4SiteBrandVoice" rows="2" maxlength="2000"></textarea></div>
+        <div class="full"><label for="p4SiteNotes">Catatan default</label><textarea id="p4SiteNotes" rows="2" maxlength="3000"></textarea></div>
+      </div>
+      <div class="row">
+        <button id="p4SiteSave" type="button" class="primary">Simpan situs</button>
+        <button id="p4SiteReset" type="button">Bersihkan form</button>
+        <button id="p4SiteTest" type="button">Uji koneksi</button>
+        <button id="p4SiteDelete" type="button">Hapus situs</button>
+      </div>
+      <p class="p4-status" id="p4SiteStatus" role="status"></p>
+      <div id="p4SiteList" class="p4-list"></div>
+    </div>
+    <div class="p3" id="p4SchedulesPanel">
+      <h3>Publishing Scheduler</h3>
+      <p class="p4-meta" id="p4SchedNotice" role="status">Memuat konfigurasi auto-publish…</p>
+      <div class="grid">
+        <div><label for="p4SchJobId">Job ID</label><input type="text" id="p4SchJobId" placeholder="job_..."></div>
+        <div><label for="p4SchSite">Situs</label><select id="p4SchSite"><option value="">Pilih situs</option></select></div>
+        <div><label for="p4SchLocal">Tanggal & waktu lokal</label><input type="datetime-local" id="p4SchLocal"></div>
+        <div><label for="p4SchTz">Zona waktu</label><input type="text" id="p4SchTz" value="Asia/Jakarta" placeholder="Asia/Jakarta"></div>
+        <div class="full"><label class="check"><input type="checkbox" id="p4SchAuto"> Minta auto-publish (tetap butuh AUTO_PUBLISH_ENABLED dan approval)</label></div>
+      </div>
+      <p class="p4-meta">Default zona Asia/Jakarta. Waktu lokal yang ambigu (DST) ditandai peringatan. Auto-publish OFF secara default; jadwal due akan menunggu persetujuan manual.</p>
+      <div class="row">
+        <button id="p4SchCreate" type="button" class="primary">Buat jadwal</button>
+        <button id="p4SchRefresh" type="button">Muat ulang jadwal</button>
+        <span class="p4-meta" id="p4SchStatus" role="status"></span>
+      </div>
+      <div id="p4ScheduleList" class="p4-list"></div>
+    </div>
+  </section>
+
+  <section id="usage" tabindex="-1" aria-labelledby="usageTitle">
+    <span class="step">06</span><h2 id="usageTitle">Biaya & Ekspor</h2>
+    <div class="p3" id="p4UsagePanel">
+      <h3>Token & Cost</h3>
+      <p class="p4-meta">Hanya token yang dilaporkan provider. Nilai tidak tersedia ditampilkan “—”, bukan nol. Biaya hanya perkiraan dari pricing yang dikonfigurasi.</p>
+      <div class="grid">
+        <div><label for="p4UsageFrom">Dari tanggal</label><input type="date" id="p4UsageFrom"></div>
+        <div><label for="p4UsageTo">Sampai tanggal</label><input type="date" id="p4UsageTo"></div>
+        <div><label for="p4UsageJobId">Filter Job ID (opsional)</label><input type="text" id="p4UsageJobId"></div>
+        <div><label for="p4UsageSiteId">Filter Situs (opsional)</label><select id="p4UsageSiteId"><option value="">Semua situs</option></select></div>
+        <div>
+          <label for="p4UsageGroupBy">Kelompokkan</label>
+          <select id="p4UsageGroupBy">
+            <option value="">Tanpa grup</option>
+            <option value="provider">Provider</option>
+            <option value="model">Model</option>
+            <option value="day">Hari</option>
+            <option value="site">Situs</option>
+          </select>
+        </div>
+      </div>
+      <div class="row"><button id="p4UsageLoad" type="button" class="primary">Muat ringkasan</button></div>
+      <p class="p4-status" id="p4UsageStatus" role="status"></p>
+      <div id="p4UsageOutput" aria-live="polite"><p class="p4-meta">Belum dimuat.</p></div>
+    </div>
+    <div class="p3" id="p4PricingPanel">
+      <h3>Pricing Config</h3>
+      <p class="p4-meta">Tarif per 1 juta token. Angka non-negatif. Tidak ada harga provider yang diambil otomatis.</p>
+      <div class="grid">
+        <div><label for="p4PricingCurrency">Mata uang</label><input type="text" id="p4PricingCurrency" maxlength="12" value="USD"></div>
+      </div>
+      <div id="p4PricingRows" class="p4-list"></div>
+      <div class="row">
+        <button id="p4PricingAdd" type="button">Tambah baris</button>
+        <button id="p4PricingSave" type="button" class="primary">Simpan pricing</button>
+        <button id="p4PricingReload" type="button">Muat ulang</button>
+      </div>
+      <p class="p4-status" id="p4PricingStatus" role="status"></p>
+    </div>
+    <div class="p3" id="p4ExportPanel">
+      <h3>Ekspor Artikel</h3>
+      <div class="grid">
+        <div>
+          <label for="p4ExportFormat">Format</label>
+          <select id="p4ExportFormat"><option value="md">Markdown (.md)</option><option value="html">HTML (.html)</option><option value="json">JSON (.json)</option></select>
+        </div>
+        <div class="full">
+          <label for="p4ExportPaste">Tempel artikel Markdown (opsional, pisahkan dengan baris berisi --- untuk batch)</label>
+          <textarea id="p4ExportPaste" rows="4"></textarea>
+        </div>
+      </div>
+      <div class="row">
+        <button id="p4ExportCurrent" type="button">Ekspor draf editor</button>
+        <button id="p4ExportPasteBtn" type="button">Ekspor artikel tempelan</button>
+        <button id="p4ExportJobs" type="button">Ekspor job tercentang</button>
+      </div>
+      <p class="p4-status" id="p4ExportStatus" role="status"></p>
     </div>
   </section>
   </div>
@@ -1280,6 +1491,900 @@ refreshVersions();
 loadWritingSkills();
 countWords();
 init();
+
+/* ---------- Phase 4: otomasi, publikasi, biaya, ekspor ---------- */
+const p4State = {
+  sites: [], jobs: [], workflows: [], schedules: [],
+  pricing: { currency: 'USD', entries: [] },
+  editingSiteId: '', pollingTimer: null, busy: false,
+  automation: null, visible: { automation: false, publishing: false, usage: false },
+};
+
+function p4El(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'text') el.textContent = value;
+    else if (key === 'className') el.className = value;
+    else if (key === 'dataset') Object.assign(el.dataset, value);
+    else if (value === true) el.setAttribute(key, '');
+    else if (value !== false && value !== null && value !== undefined) el.setAttribute(key, value);
+  }
+  el.append(...children.filter((child) => child !== null && child !== undefined && child !== false));
+  return el;
+}
+
+function p4Text(id) { return document.getElementById(id); }
+function p4SetStatus(id, message, error) {
+  const el = p4Text(id);
+  if (!el) return;
+  el.textContent = message || '';
+  el.classList.toggle('err', Boolean(error));
+}
+function p4FmtDate(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+}
+function p4Num(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : '—';
+}
+function p4Cost(value, currency) {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(6)} ${currency || ''}`.trim() : '—';
+}
+function p4SafeHref(value) {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
+function p4Link(url, label) {
+  const href = p4SafeHref(url);
+  return href ? p4El('a', { href, target: '_blank', rel: 'noopener noreferrer', text: label || url }) : p4El('span', { text: label || url || '—' });
+}
+function p4Badge(status) {
+  const label = {
+    pending: 'menunggu', running: 'berjalan', completed: 'selesai', failed: 'gagal', cancelled: 'dibatalkan',
+    'awaiting-approval': 'menunggu persetujuan', publishing: 'mengirim', 'needs-reconcile': 'perlu rekonsiliasi',
+    published: 'terpublikasi', scheduled: 'terjadwal',
+  }[status] || status || '—';
+  return p4El('span', { className: `badge ${status || ''}`, text: label });
+}
+
+async function p4Api(path, options = {}) {
+  if (!pw) {
+    const entered = prompt('Password:') || '';
+    if (!entered) throw new Error('Butuh password');
+    pw = entered;
+  }
+  const headers = { 'Content-Type': 'application/json', 'X-App-Password': pw, ...(options.headers || {}) };
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401) {
+    const entered = prompt('Password:') || '';
+    if (!entered) throw new Error('Butuh password');
+    pw = entered;
+    return fetch(path, { ...options, headers: { ...headers, 'X-App-Password': pw } });
+  }
+  return response;
+}
+
+async function p4Json(path, options = {}) {
+  const response = await p4Api(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Permintaan gagal (${response.status})`);
+    error.status = response.status;
+    error.code = data.code;
+    throw error;
+  }
+  return data;
+}
+
+function p4BriefSnapshot() {
+  return {
+    model: $('#model').value.trim(),
+    lang: $('#lang').value,
+    tone: $('#tone').value,
+    angle: $('#angle').value || 'praktis',
+    words: +$('#words').value || 1200,
+    notes: $('#notes').value.trim(),
+    brandVoice: $('#brandVoice')?.value || '',
+    outline: $('#outline')?.value || '',
+    skills: state.skills || [],
+    articleFormat: 'excerpt',
+    enforce: true,
+  };
+}
+
+function p4Option(value, label) {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  return option;
+}
+
+function p4FillSiteSelect(selectId, placeholder) {
+  const select = p4Text(selectId);
+  if (!select) return;
+  const current = select.value;
+  select.replaceChildren(p4Option('', placeholder), ...p4State.sites.map((site) => p4Option(site.id, `${site.name} (${site.id})`)));
+  if ([...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+function p4SiteName(id) {
+  const site = p4State.sites.find((item) => item.id === id);
+  return site ? site.name : (id || '—');
+}
+
+function p4SiteProgress(percent, label) {
+  const value = Math.max(0, Math.min(100, Number(percent) || 0));
+  return p4El('div', { className: 'p4-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(value), 'aria-label': label || 'Progres' },
+    p4El('span', { style: `width:${value}%` }));
+}
+
+function p4ActiveItems(items) {
+  const active = new Set(['pending', 'running', 'publishing', 'awaiting-approval', 'needs-reconcile']);
+  return items.some((item) => active.has(item.status));
+}
+
+function p4StopPolling() {
+  if (p4State.pollingTimer) {
+    clearInterval(p4State.pollingTimer);
+    p4State.pollingTimer = null;
+  }
+}
+
+function p4SyncPolling() {
+  p4StopPolling();
+  const visible = p4State.visible.automation || p4State.visible.publishing;
+  if (!visible) return;
+  const active = p4ActiveItems(p4State.jobs) || p4ActiveItems(p4State.workflows) || p4ActiveItems(p4State.schedules);
+  if (!active) return;
+  p4State.pollingTimer = setInterval(() => {
+    if (!(p4State.visible.automation || p4State.visible.publishing)) { p4StopPolling(); return; }
+    p4PollOnce().catch(() => {});
+  }, 4000);
+}
+
+async function p4PollOnce() {
+  if (p4State.busy) return;
+  await Promise.allSettled([p4LoadJobs({ silent: true }), p4LoadWorkflows({ silent: true }), p4LoadSchedules({ silent: true })]);
+  p4SyncPolling();
+}
+
+async function p4WithBusy(fn) {
+  if (p4State.busy) return;
+  p4State.busy = true;
+  try { await fn(); }
+  catch (error) { status(error.message, true); }
+  finally { p4State.busy = false; }
+}
+
+function p4JobRow(job, options = {}) {
+  const selector = options.selector ? p4El('input', { type: 'checkbox', 'aria-label': `Pilih job ${job.id}` }) : null;
+  if (selector) selector.dataset.p4Job = job.id;
+  const item = p4El('div', { className: 'p4-item' });
+  const title = selector
+    ? p4El('h4', {}, selector, ` ${job.keyword || job.id}`)
+    : p4El('h4', { text: job.keyword || job.id });
+  item.append(title);
+  const bits = [p4Badge(job.status), p4El('span', { className: 'p4-meta', text: ` ${job.type || 'generate'} · ${job.id}` })];
+  if (job.batchId) bits.push(p4El('span', { className: 'p4-meta', text: ` · batch ${job.batchId}` }));
+  if (job.siteId) bits.push(p4El('span', { className: 'p4-meta', text: ` · situs ${p4SiteName(job.siteId)}` }));
+  item.append(p4El('div', { className: 'p4-meta' }, ...bits));
+  const percent = job.progress?.percent ?? 0;
+  item.append(p4SiteProgress(percent, `Progres ${job.keyword || job.id}`));
+  item.append(p4El('p', { className: 'p4-meta', text: `Tahap: ${job.stage || '—'} · ${job.progress?.message || '—'} · ${percent}% · percobaan ${job.attempts || 0}/${job.maxAttempts || 3}` }));
+  if (job.error) item.append(p4El('p', { className: 'p4-meta err', text: `Error: ${job.error}` }));
+  if (job.wordpress) {
+    const wp = job.wordpress;
+    const link = wp.url ? p4Link(wp.url, wp.url) : p4El('span', { text: '—' });
+    item.append(p4El('p', { className: 'p4-meta' }, `WordPress: post #${wp.postId ?? '—'} · status ${wp.status || '—'} · `, link));
+  }
+  if (Array.isArray(job.stages) && job.stages.length > 1) {
+    item.append(p4El('details', {}, p4El('summary', { text: 'Tahap workflow' }),
+      p4El('ol', { className: 'p4-stages' }, ...job.stages.map((stage) => p4El('li', {},
+        `${stage.name}: ${stage.status}`, stage.error ? ` — ${stage.error}` : '')))));
+  }
+  const actions = p4El('div', { className: 'p4-actions' });
+  const addAction = (label, handler) => {
+    const button = p4El('button', { type: 'button', text: label });
+    button.onclick = () => p4WithBusy(handler);
+    actions.append(button);
+  };
+  if (!['completed', 'cancelled', 'publishing', 'needs-reconcile'].includes(job.status) && !job.wordpress) {
+    addAction('Batalkan', async () => {
+      await p4Json(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST' });
+      await p4RefreshAll();
+    });
+  }
+  if (['failed', 'cancelled'].includes(job.status) && !job.wordpress) {
+    addAction('Retry', async () => {
+      await p4Json(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST' });
+      await p4RefreshAll();
+    });
+  }
+  if (job.status === 'awaiting-approval' && !job.wordpress) {
+    addAction('Setujui', async () => {
+      await p4Json(`/api/jobs/${encodeURIComponent(job.id)}/approve`, { method: 'POST', body: JSON.stringify({ mode: 'draft' }) });
+      await p4RefreshAll();
+    });
+  }
+  if (['completed', 'awaiting-approval'].includes(job.status) && !job.wordpress) {
+    addAction('Terbitkan…', async () => {
+      const siteId = job.siteId || p4State.sites[0]?.id || '';
+      if (!siteId) { alert('Tambahkan situs terlebih dahulu di panel Publikasi.'); return; }
+      const draftOnly = confirm('Kirim artikel ini ke WordPress sebagai DRAFT?\\n\\nOK = draft\\nCancel = lanjut pilih publish langsung');
+      if (draftOnly) {
+        await p4Json(`/api/jobs/${encodeURIComponent(job.id)}/publish`, { method: 'POST', body: JSON.stringify({ siteId, mode: 'draft', approved: false }) });
+      } else {
+        if (!confirm(`Publish langsung ke situs "${p4SiteName(siteId)}"? Tindakan eksternal, tidak dapat dibatalkan otomatis.`)) return;
+        await p4Json(`/api/jobs/${encodeURIComponent(job.id)}/publish`, { method: 'POST', body: JSON.stringify({ siteId, mode: 'publish', approved: true }) });
+      }
+      await p4RefreshAll();
+    });
+  }
+  item.append(actions);
+  return item;
+}
+
+function p4RenderJobs() {
+  const list = p4Text('p4JobList');
+  if (!list) return;
+  list.replaceChildren();
+  const jobs = p4State.jobs;
+  p4SetStatus('p4JobsStatus', jobs.length ? `${jobs.length} job ditampilkan.` : 'Belum ada job.');
+  if (!jobs.length) {
+    list.append(p4El('p', { className: 'p4-meta', text: 'Belum ada job. Buat antrean dari Bulk Generator.' }));
+    return;
+  }
+  const batches = [...new Set(jobs.map((job) => job.batchId).filter(Boolean))];
+  for (const batchId of batches) {
+    const batchJobs = jobs.filter((job) => job.batchId === batchId);
+    if (batchJobs.length < 2) continue;
+    const box = p4El('div', { className: 'p4-item' });
+    box.append(p4El('h4', { text: `Batch ${batchId} (${batchJobs.length} job)` }));
+    const cancel = p4El('button', { type: 'button', text: 'Batalkan batch' });
+    cancel.onclick = () => p4WithBusy(async () => {
+      if (!confirm('Batalkan semua job aktif dalam batch ini?')) return;
+      await p4Json(`/api/jobs/batch/${encodeURIComponent(batchId)}/cancel`, { method: 'POST' });
+      await p4RefreshAll();
+    });
+    box.append(p4El('div', { className: 'p4-actions' }, cancel));
+    list.append(box);
+  }
+  for (const job of jobs) list.append(p4JobRow(job, { selector: true }));
+}
+
+async function p4LoadJobs(options = {}) {
+  const params = new URLSearchParams();
+  const statusValue = p4Text('p4JobStatus')?.value || '';
+  const batchValue = p4Text('p4JobBatch')?.value.trim() || '';
+  if (statusValue) params.set('status', statusValue);
+  if (batchValue) params.set('batchId', batchValue);
+  const data = await p4Json(`/api/jobs${params.toString() ? `?${params}` : ''}`);
+  p4State.jobs = Array.isArray(data.jobs) ? data.jobs : [];
+  p4RenderJobs();
+  if (!options.silent) p4SyncPolling();
+  return data;
+}
+
+function p4RenderWorkflows() {
+  const list = p4Text('p4WorkflowList');
+  if (!list) return;
+  list.replaceChildren();
+  const workflows = p4State.workflows;
+  p4SetStatus('p4WorkflowStatus', workflows.length ? `${workflows.length} workflow ditampilkan.` : 'Belum ada workflow.');
+  if (!workflows.length) {
+    list.append(p4El('p', { className: 'p4-meta', text: 'Belum ada workflow. Buat item dengan jenis Workflow otomasi.' }));
+    return;
+  }
+  for (const wf of workflows) {
+    const item = p4El('div', { className: 'p4-item' });
+    item.append(p4El('h4', { text: wf.keyword || wf.id }));
+    item.append(p4El('p', { className: 'p4-meta' }, p4Badge(wf.status), ` · ${wf.id} · ${wf.progress?.message || '—'} · ${wf.progress?.percent ?? 0}%`));
+    item.append(p4SiteProgress(wf.progress?.percent ?? 0, `Progres workflow ${wf.keyword || wf.id}`));
+    if (wf.status === 'awaiting-approval') {
+      item.append(p4El('p', { className: 'p4-meta err', text: 'Menunggu persetujuan manusia. Publish hanya berjalan setelah disetujui.' }));
+    }
+    if (wf.error) item.append(p4El('p', { className: 'p4-meta err', text: `Error: ${wf.error}` }));
+    if (Array.isArray(wf.stages) && wf.stages.length) {
+      item.append(p4El('ol', { className: 'p4-stages' }, ...wf.stages.map((stage) => p4El('li', {},
+        `${stage.name}: ${stage.status}`, stage.error ? ` — ${stage.error}` : ''))));
+    }
+    const actions = p4El('div', { className: 'p4-actions' });
+    const add = (label, handler) => {
+      const button = p4El('button', { type: 'button', text: label });
+      button.onclick = () => p4WithBusy(handler);
+      actions.append(button);
+    };
+    if (wf.type === 'workflow') {
+      if (['failed', 'cancelled'].includes(wf.status)) {
+        add('Lanjutkan / Resume', async () => {
+          await p4Json(`/api/workflows/${encodeURIComponent(wf.id)}/advance`, { method: 'POST' });
+          await p4RefreshAll();
+        });
+      }
+      if (wf.status === 'awaiting-approval') {
+        add('Setujui', async () => {
+          await p4Json(`/api/workflows/${encodeURIComponent(wf.id)}/approve`, { method: 'POST', body: JSON.stringify({ mode: 'draft' }) });
+          await p4RefreshAll();
+        });
+        add('Setujui & publish…', async () => {
+          const siteId = wf.siteId || p4State.sites[0]?.id || '';
+          if (!siteId) { alert('Tambahkan situs terlebih dahulu.'); return; }
+          if (!confirm(`Setujui dan publish workflow "${wf.keyword || wf.id}" ke situs "${p4SiteName(siteId)}"? Tindakan eksternal.`)) return;
+          await p4Json(`/api/workflows/${encodeURIComponent(wf.id)}/approve`, { method: 'POST', body: JSON.stringify({ siteId, publish: true, mode: 'publish' }) });
+          await p4RefreshAll();
+        });
+      }
+      if (!['completed', 'cancelled'].includes(wf.status)) {
+        add('Batalkan', async () => {
+          if (!confirm('Batalkan workflow ini?')) return;
+          await p4Json(`/api/workflows/${encodeURIComponent(wf.id)}/cancel`, { method: 'POST' });
+          await p4RefreshAll();
+        });
+      }
+    }
+    item.append(actions);
+    list.append(item);
+  }
+}
+
+async function p4LoadWorkflows(options = {}) {
+  const data = await p4Json('/api/workflows');
+  p4State.workflows = Array.isArray(data.workflows) ? data.workflows : [];
+  p4RenderWorkflows();
+  if (!options.silent) p4SyncPolling();
+  return data;
+}
+
+async function p4LoadAutomationStatus() {
+  const data = await p4Json('/api/automation/status');
+  p4State.automation = data;
+  const el = p4Text('p4AutomationStatus');
+  if (el) {
+    el.textContent = `Auto-publish: ${data.autoPublishEnabled ? 'AKTIF' : 'NONAKTIF'} · Auto-approve: ${data.autoApproveEnabled ? 'AKTIF' : 'NONAKTIF'} · Concurrency: ${data.concurrency} · Max batch: ${data.maxBatchItems} · Scheduler: ${data.schedulerRunning ? 'berjalan' : 'berhenti'} · Jadwal due berikutnya: ${p4FmtDate(data.nextScheduleDue)}`;
+    el.classList.remove('err');
+  }
+  const notice = p4Text('p4SchedNotice');
+  if (notice) {
+    notice.textContent = `Auto-publish dari server: ${data.autoPublishEnabled ? 'AKTIF' : 'NONAKTIF'}. ${data.autoPublishEnabled ? 'Jadwal dengan autoPublish dan job yang sudah disetujui dapat terbit otomatis.' : 'Jadwal due akan menunggu persetujuan manual sebelum publish.'}`;
+  }
+  return data;
+}
+
+function p4BulkSubmit() {
+  return p4WithBusy(async () => {
+    const raw = p4Text('p4BulkKeywords').value;
+    const keywords = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (!keywords.length) { p4SetStatus('p4BulkStatus', 'Isi minimal satu kata kunci.', true); return; }
+    const mode = p4Text('p4BulkMode').value;
+    const siteId = p4Text('p4BulkSite').value || undefined;
+    const brief = p4Text('p4BulkUseBrief').checked ? p4BriefSnapshot() : undefined;
+    p4SetStatus('p4BulkStatus', 'Mengirim antrean…');
+    const payload = { items: keywords.map((keyword) => ({ keyword })), brief, siteId, type: mode };
+    const endpoint = mode === 'workflow' ? '/api/workflows' : '/api/jobs';
+    const data = await p4Json(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+    p4SetStatus('p4BulkStatus', `Antrean dibuat: ${data.created ?? data.jobs?.length ?? 1} job${data.batchId ? `, batch ${data.batchId}` : ''}.`);
+    await p4RefreshAll();
+  });
+}
+
+function p4FillSiteForm(site) {
+  const set = (id, value) => { const el = p4Text(id); if (el) el.value = value ?? ''; };
+  set('p4SiteName', site?.name || '');
+  set('p4SiteUrl', site?.url || '');
+  set('p4SiteUsername', site?.username || '');
+  set('p4SitePassword', '');
+  set('p4SiteDefaultStatus', site?.wordpress?.defaultStatus || 'draft');
+  set('p4SiteCategoryIds', (site?.wordpress?.defaultCategoryIds || []).join(', '));
+  set('p4SiteTags', (site?.wordpress?.defaultTags || []).join(', '));
+  set('p4SiteAuthorId', site?.wordpress?.defaultAuthorId ?? '');
+  set('p4SiteModel', site?.defaults?.model || '');
+  set('p4SiteLang', site?.defaults?.lang || 'id');
+  set('p4SiteTone', site?.defaults?.tone || 'netral');
+  set('p4SiteAngle', site?.defaults?.angle || 'praktis');
+  set('p4SiteWords', site?.defaults?.words || 1200);
+  set('p4SiteArticleFormat', site?.defaults?.articleFormat || 'excerpt');
+  set('p4SiteBrandVoice', site?.defaults?.brandVoice || '');
+  set('p4SiteNotes', site?.defaults?.notes || '');
+}
+
+function p4ReadSiteForm() {
+  return {
+    name: p4Text('p4SiteName').value.trim(),
+    url: p4Text('p4SiteUrl').value.trim(),
+    username: p4Text('p4SiteUsername').value.trim(),
+    appPassword: p4Text('p4SitePassword').value,
+    wordpress: {
+      defaultStatus: p4Text('p4SiteDefaultStatus').value,
+      defaultCategoryIds: p4Text('p4SiteCategoryIds').value.split(',').map((value) => Number(value.trim())).filter((value) => Number.isInteger(value) && value > 0),
+      defaultTags: p4Text('p4SiteTags').value.split(',').map((value) => value.trim()).filter(Boolean),
+      defaultAuthorId: p4Text('p4SiteAuthorId').value ? Number(p4Text('p4SiteAuthorId').value) : null,
+    },
+    defaults: {
+      model: p4Text('p4SiteModel').value.trim(),
+      lang: p4Text('p4SiteLang').value,
+      tone: p4Text('p4SiteTone').value,
+      angle: p4Text('p4SiteAngle').value,
+      words: +p4Text('p4SiteWords').value || 1200,
+      notes: p4Text('p4SiteNotes').value,
+      brandVoice: p4Text('p4SiteBrandVoice').value,
+      articleFormat: p4Text('p4SiteArticleFormat').value,
+    },
+  };
+}
+
+function p4RenderSites() {
+  const list = p4Text('p4SiteList');
+  if (!list) return;
+  list.replaceChildren();
+  if (!p4State.sites.length) {
+    list.append(p4El('p', { className: 'p4-meta', text: 'Belum ada situs. Tambahkan situs WordPress di atas.' }));
+    return;
+  }
+  for (const site of p4State.sites) {
+    const item = p4El('div', { className: 'p4-item' });
+    item.append(p4El('h4', { text: site.name || site.id }));
+    const url = p4SafeHref(site.url);
+    const link = url ? p4El('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: site.url }) : p4El('span', { text: site.url || '—' });
+    item.append(p4El('p', { className: 'p4-meta' }, link, ` · ${site.id}`));
+    item.append(p4El('p', { className: 'p4-meta', text: `Username: ${site.username || '—'} · Kredensial: ${site.hasCredential ? 'tersimpan' : 'belum ada'} · Default status: ${site.wordpress?.defaultStatus || 'draft'} · Model: ${site.defaults?.model || '—'}` }));
+    const actions = p4El('div', { className: 'p4-actions' });
+    const edit = p4El('button', { type: 'button', text: 'Edit' });
+    edit.onclick = () => {
+      p4State.editingSiteId = site.id;
+      p4FillSiteForm(site);
+      p4Text('p4SitePassword').value = '';
+      p4SetStatus('p4SiteStatus', `Mengedit ${site.name}. Kata sandi kosong mempertahankan kredensial lama.`);
+    };
+    const test = p4El('button', { type: 'button', text: 'Uji koneksi' });
+    test.onclick = () => p4WithBusy(async () => {
+      p4SetStatus('p4SiteStatus', 'Menguji koneksi WordPress…');
+      try {
+        const data = await p4Json(`/api/sites/${encodeURIComponent(site.id)}/test`, { method: 'POST' });
+        p4SetStatus('p4SiteStatus', data.ok ? `Koneksi OK${data.user?.name ? `: ${data.user.name}` : ''}.` : `Koneksi gagal: ${data.code || data.error || 'tidak diketahui'}.`, !data.ok);
+      } catch (error) { p4SetStatus('p4SiteStatus', `Koneksi gagal: ${error.message}`, true); }
+      await p4LoadSites();
+    });
+    const del = p4El('button', { type: 'button', text: 'Hapus' });
+    del.onclick = () => p4WithBusy(async () => {
+      if (!confirm(`Hapus situs "${site.name}" beserta kredensial tersimpannya?`)) return;
+      try {
+        await p4Json(`/api/sites/${encodeURIComponent(site.id)}`, { method: 'DELETE' });
+        if (p4State.editingSiteId === site.id) { p4State.editingSiteId = ''; p4FillSiteForm(null); }
+        p4SetStatus('p4SiteStatus', `Situs ${site.name} dihapus.`);
+        await p4LoadSites();
+      } catch (error) {
+        p4SetStatus('p4SiteStatus', error.status === 409 ? `Tidak dapat dihapus: ${error.message}` : `Gagal menghapus: ${error.message}`, true);
+      }
+    });
+    actions.append(edit, test, del);
+    item.append(actions);
+    list.append(item);
+  }
+}
+
+async function p4LoadSites() {
+  const data = await p4Json('/api/sites');
+  p4State.sites = Array.isArray(data.sites) ? data.sites : [];
+  p4RenderSites();
+  p4FillSiteSelect('p4BulkSite', 'Tanpa situs');
+  p4FillSiteSelect('p4SchSite', 'Pilih situs');
+  p4FillSiteSelect('p4UsageSiteId', 'Semua situs');
+  return data;
+}
+
+function p4SiteSave() {
+  return p4WithBusy(async () => {
+    const payload = p4ReadSiteForm();
+    if (!payload.name) { p4SetStatus('p4SiteStatus', 'Nama situs wajib diisi.', true); return; }
+    if (!payload.url) { p4SetStatus('p4SiteStatus', 'URL situs wajib diisi.', true); return; }
+    if (!payload.username) { p4SetStatus('p4SiteStatus', 'Username WordPress wajib diisi.', true); return; }
+    const editing = p4State.editingSiteId;
+    if (!editing && !payload.appPassword) { p4SetStatus('p4SiteStatus', 'Kata sandi aplikasi wajib diisi untuk situs baru.', true); return; }
+    if (editing && payload.appPassword === '') delete payload.appPassword;
+    const path = editing ? `/api/sites/${encodeURIComponent(editing)}` : '/api/sites';
+    const method = editing ? 'PUT' : 'POST';
+    p4SetStatus('p4SiteStatus', 'Menyimpan situs…');
+    try {
+      await p4Json(path, { method, body: JSON.stringify(payload) });
+      p4Text('p4SitePassword').value = '';
+      p4SetStatus('p4SiteStatus', editing ? 'Situs diperbarui.' : 'Situs ditambahkan.');
+      p4State.editingSiteId = '';
+      await p4LoadSites();
+    } catch (error) {
+      p4SetStatus('p4SiteStatus', `Gagal menyimpan: ${error.message}`, true);
+    } finally {
+      p4Text('p4SitePassword').value = '';
+    }
+  });
+}
+
+function p4SiteTestForm() {
+  return p4WithBusy(async () => {
+    const id = p4State.editingSiteId;
+    if (!id) { p4SetStatus('p4SiteStatus', 'Pilih situs lewat tombol Edit di daftar sebelum menguji koneksi.', true); return; }
+    p4SetStatus('p4SiteStatus', 'Menguji koneksi WordPress…');
+    try {
+      const data = await p4Json(`/api/sites/${encodeURIComponent(id)}/test`, { method: 'POST' });
+      p4SetStatus('p4SiteStatus', data.ok ? `Koneksi OK${data.user?.name ? `: ${data.user.name}` : ''}.` : `Koneksi gagal: ${data.code || data.error || 'tidak diketahui'}.`, !data.ok);
+    } catch (error) { p4SetStatus('p4SiteStatus', `Koneksi gagal: ${error.message}`, true); }
+  });
+}
+
+function p4RenderSchedules() {
+  const list = p4Text('p4ScheduleList');
+  if (!list) return;
+  list.replaceChildren();
+  if (!p4State.schedules.length) {
+    list.append(p4El('p', { className: 'p4-meta', text: 'Belum ada jadwal. Pilih job, situs, dan waktu untuk membuat jadwal.' }));
+    return;
+  }
+  for (const schedule of p4State.schedules) {
+    const item = p4El('div', { className: 'p4-item' });
+    item.append(p4El('h4', { text: `${schedule.jobId} → ${p4SiteName(schedule.siteId)}` }));
+    item.append(p4El('p', { className: 'p4-meta' }, p4Badge(schedule.status), ` · ${schedule.id} · lokal ${schedule.localDateTime} (${schedule.timeZone}) · UTC ${p4FmtDate(schedule.scheduledFor)}`));
+    if (schedule.ambiguous) item.append(p4El('p', { className: 'p4-meta err', text: 'Peringatan: waktu lokal ambigu (transisi DST). Periksa ulang jadwal.' }));
+    if (schedule.error) item.append(p4El('p', { className: 'p4-meta err', text: `Catatan: ${schedule.error}` }));
+    if (schedule.wordpressPostId || schedule.wordpressUrl) {
+      item.append(p4El('p', { className: 'p4-meta' }, `Post #${schedule.wordpressPostId ?? '—'} · `, p4Link(schedule.wordpressUrl, schedule.wordpressUrl || '—')));
+    }
+    const actions = p4El('div', { className: 'p4-actions' });
+    const add = (label, handler) => {
+      const button = p4El('button', { type: 'button', text: label });
+      button.onclick = () => p4WithBusy(handler);
+      actions.append(button);
+    };
+    if (['scheduled', 'awaiting-approval', 'failed'].includes(schedule.status)) {
+      add('Jadwalkan ulang', async () => {
+        const local = prompt('Tanggal/waktu lokal baru (YYYY-MM-DDTHH:mm):', schedule.localDateTime);
+        if (!local) return;
+        const tz = prompt('Zona waktu:', schedule.timeZone || 'Asia/Jakarta');
+        if (!tz) return;
+        await p4Json(`/api/schedules/${encodeURIComponent(schedule.id)}`, { method: 'PATCH', body: JSON.stringify({ localDateTime: local, timeZone: tz }) });
+        await p4RefreshAll();
+      });
+      add('Batalkan', async () => {
+        if (!confirm('Batalkan jadwal ini?')) return;
+        await p4Json(`/api/schedules/${encodeURIComponent(schedule.id)}/cancel`, { method: 'POST' });
+        await p4RefreshAll();
+      });
+      add('Publish sekarang (draft)', async () => {
+        if (!confirm('Kirim artikel sebagai DRAFT ke WordPress sekarang?')) return;
+        try {
+          await p4Json(`/api/schedules/${encodeURIComponent(schedule.id)}/publish-now`, { method: 'POST', body: JSON.stringify({ mode: 'draft' }) });
+          await p4RefreshAll();
+        } catch (error) { p4SetStatus('p4SchStatus', `Gagal: ${error.message}`, true); }
+      });
+      add('Publish sekarang (publish)', async () => {
+        if (!confirm(`Publish langsung ke WordPress untuk situs "${p4SiteName(schedule.siteId)}"? Tindakan eksternal yang tidak dapat dibatalkan otomatis.`)) return;
+        try {
+          await p4Json(`/api/schedules/${encodeURIComponent(schedule.id)}/publish-now`, { method: 'POST', body: JSON.stringify({ mode: 'publish', approved: true }) });
+          await p4RefreshAll();
+        } catch (error) { p4SetStatus('p4SchStatus', `Gagal (${error.status || 'jaringan'}): ${error.message}`, true); }
+      });
+    }
+    item.append(actions);
+    list.append(item);
+  }
+}
+
+async function p4LoadSchedules(options = {}) {
+  const data = await p4Json('/api/schedules');
+  p4State.schedules = Array.isArray(data.schedules) ? data.schedules : [];
+  p4RenderSchedules();
+  if (!options.silent) p4SyncPolling();
+  return data;
+}
+
+function p4ScheduleCreate() {
+  return p4WithBusy(async () => {
+    const jobId = p4Text('p4SchJobId').value.trim();
+    const siteId = p4Text('p4SchSite').value;
+    const localDateTime = p4Text('p4SchLocal').value;
+    const timeZone = p4Text('p4SchTz').value.trim() || 'Asia/Jakarta';
+    const autoPublish = p4Text('p4SchAuto').checked;
+    if (!jobId) { p4SetStatus('p4SchStatus', 'Job ID wajib diisi.', true); return; }
+    if (!siteId) { p4SetStatus('p4SchStatus', 'Pilih situs.', true); return; }
+    if (!localDateTime) { p4SetStatus('p4SchStatus', 'Isi tanggal dan waktu lokal.', true); return; }
+    p4SetStatus('p4SchStatus', 'Membuat jadwal…');
+    try {
+      const data = await p4Json('/api/schedules', { method: 'POST', body: JSON.stringify({ jobId, siteId, localDateTime, timeZone, autoPublish }) });
+      p4SetStatus('p4SchStatus', data.ambiguous ? 'Jadwal dibuat, tetapi waktu lokal ambigu (DST). Periksa ulang.' : `Jadwal dibuat (${data.schedule?.id || ''}).`, data.ambiguous);
+      await p4RefreshAll();
+    } catch (error) {
+      p4SetStatus('p4SchStatus', `Gagal membuat jadwal: ${error.message}`, true);
+    }
+  });
+}
+
+function p4RenderUsage(data) {
+  const out = p4Text('p4UsageOutput');
+  if (!out) return;
+  out.replaceChildren();
+  const totals = data.totals || {};
+  const unavailable = totals.calls > 0 && totals.usageAvailableCalls === 0;
+  const node = p4El('div');
+  node.append(p4El('p', { className: 'p4-meta', text: `Panggilan: ${p4Num(totals.calls)} · token tersedia: ${p4Num(totals.usageAvailableCalls)} panggilan · tanpa usage: ${p4Num(totals.usageUnavailableCalls)} panggilan` }));
+  if (unavailable) node.append(p4El('p', { className: 'p4-meta err', text: 'Usage tidak tersedia dari provider untuk semua panggilan pada periode ini. Token ditampilkan “—” dan biaya tidak dapat dihitung.' }));
+  node.append(p4El('div', { className: 'p4-table-wrap' }, p3Table(['Metrik', 'Nilai'], [
+    ['Input token', p4Num(totals.inputTokens)],
+    ['Output token', p4Num(totals.outputTokens)],
+    ['Total token', p4Num(totals.totalTokens)],
+    ['Biaya (perkiraan)', totals.pricedCalls > 0 ? p4Cost(totals.cost, totals.currency) : '—'],
+    ['Panggilan berharga', p4Num(totals.pricedCalls)],
+    ['Panggilan tanpa tarif', p4Num(totals.unpricedCalls)],
+  ])));
+  const groups = Array.isArray(data.groups) ? data.groups : [];
+  if (data.groupBy && groups.length) {
+    node.append(p4El('strong', { text: `Grup per ${data.groupBy}` }));
+    node.append(p4El('div', { className: 'p4-table-wrap' }, p3Table(['Kunci', 'Panggilan', 'Input', 'Output', 'Total', 'Biaya'], groups.map((group) => [
+      group.key, p4Num(group.calls), p4Num(group.inputTokens), p4Num(group.outputTokens), p4Num(group.totalTokens),
+      group.pricedCalls > 0 ? p4Cost(group.cost, totals.currency) : '—',
+    ]))));
+  } else if (data.groupBy) {
+    node.append(p4El('p', { className: 'p4-meta', text: 'Belum ada data untuk dikelompokkan.' }));
+  }
+  if (data.note) node.append(p4El('p', { className: 'p3-note', text: data.note }));
+  out.append(node);
+}
+
+function p4UsageLoad() {
+  return p4WithBusy(async () => {
+    const params = new URLSearchParams();
+    const from = p4Text('p4UsageFrom').value;
+    const to = p4Text('p4UsageTo').value;
+    const jobId = p4Text('p4UsageJobId').value.trim();
+    const siteId = p4Text('p4UsageSiteId').value;
+    const groupBy = p4Text('p4UsageGroupBy').value;
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (jobId) params.set('jobId', jobId);
+    if (siteId) params.set('siteId', siteId);
+    if (groupBy) params.set('groupBy', groupBy);
+    p4SetStatus('p4UsageStatus', 'Memuat ringkasan…');
+    try {
+      const data = await p4Json(`/api/usage${params.toString() ? `?${params}` : ''}`);
+      p4RenderUsage(data);
+      p4SetStatus('p4UsageStatus', 'Ringkasan dimuat.');
+    } catch (error) {
+      p4SetStatus('p4UsageStatus', `Gagal memuat usage: ${error.message}`, true);
+      p4Text('p4UsageOutput').replaceChildren(p4El('p', { className: 'p4-meta err', text: 'Usage tidak tersedia.' }));
+    }
+  });
+}
+
+function p4RenderPricingRows() {
+  const box = p4Text('p4PricingRows');
+  if (!box) return;
+  box.replaceChildren();
+  const entries = p4State.pricing.entries || [];
+  if (!entries.length) box.append(p4El('p', { className: 'p4-meta', text: 'Belum ada tarif. Tambahkan baris untuk menghitung perkiraan biaya.' }));
+  entries.forEach((entry, index) => {
+    const row = p4El('div', { className: 'p4-item' });
+    const grid = p4El('div', { className: 'p4-inline' });
+    const addField = (label, value, key, type) => {
+      const wrapper = p4El('div');
+      const input = p4El('input', { type, value: value ?? '', 'aria-label': label });
+      input.dataset.p4Pricing = key;
+      input.dataset.p4Index = String(index);
+      wrapper.append(p4El('label', { text: label }), input);
+      grid.append(wrapper);
+    };
+    addField('Provider', entry.provider || '', 'provider', 'text');
+    addField('Model', entry.model || '', 'model', 'text');
+    addField('Input / 1M', entry.inputPer1M ?? '', 'inputPer1M', 'number');
+    addField('Output / 1M', entry.outputPer1M ?? '', 'outputPer1M', 'number');
+    const remove = p4El('button', { type: 'button', text: 'Hapus baris' });
+    remove.onclick = () => {
+      p4State.pricing.entries.splice(index, 1);
+      p4RenderPricingRows();
+    };
+    row.append(grid, p4El('div', { className: 'p4-actions' }, remove));
+    box.append(row);
+  });
+}
+
+function p4LoadPricing() {
+  return p4WithBusy(async () => {
+    p4SetStatus('p4PricingStatus', 'Memuat pricing…');
+    try {
+      const data = await p4Json('/api/pricing');
+      p4State.pricing = { currency: data.pricing?.currency || 'USD', entries: Array.isArray(data.pricing?.entries) ? data.pricing.entries : [] };
+      p4Text('p4PricingCurrency').value = p4State.pricing.currency;
+      p4RenderPricingRows();
+      p4SetStatus('p4PricingStatus', 'Pricing dimuat.');
+    } catch (error) {
+      p4SetStatus('p4PricingStatus', `Gagal memuat pricing: ${error.message}`, true);
+    }
+  });
+}
+
+function p4CollectPricing() {
+  const currency = p4Text('p4PricingCurrency').value.trim() || 'USD';
+  const rows = [...p4Text('p4PricingRows').querySelectorAll('[data-p4-pricing]')];
+  const entriesMap = new Map();
+  for (const input of rows) {
+    const index = input.dataset.p4Index;
+    const key = input.dataset.p4Pricing;
+    if (!entriesMap.has(index)) entriesMap.set(index, {});
+    entriesMap.get(index)[key] = input.value;
+  }
+  const entries = [...entriesMap.values()].map((row) => ({
+    provider: (row.provider || '').trim(),
+    model: (row.model || '').trim(),
+    inputPer1M: Number(row.inputPer1M),
+    outputPer1M: Number(row.outputPer1M),
+  }));
+  if (entries.some((entry) => !entry.model)) throw new Error('Model pada setiap baris pricing wajib diisi.');
+  if (entries.some((entry) => !Number.isFinite(entry.inputPer1M) || entry.inputPer1M < 0 || !Number.isFinite(entry.outputPer1M) || entry.outputPer1M < 0)) {
+    throw new Error('Tarif pricing harus angka non-negatif.');
+  }
+  return { currency, entries };
+}
+
+function p4PricingSave() {
+  return p4WithBusy(async () => {
+    let payload;
+    try { payload = p4CollectPricing(); }
+    catch (error) { p4SetStatus('p4PricingStatus', error.message, true); return; }
+    p4SetStatus('p4PricingStatus', 'Menyimpan pricing…');
+    try {
+      const data = await p4Json('/api/pricing', { method: 'PUT', body: JSON.stringify(payload) });
+      p4State.pricing = { currency: data.pricing?.currency || payload.currency, entries: Array.isArray(data.pricing?.entries) ? data.pricing.entries : payload.entries };
+      p4Text('p4PricingCurrency').value = p4State.pricing.currency;
+      p4RenderPricingRows();
+      p4SetStatus('p4PricingStatus', 'Pricing tersimpan.');
+    } catch (error) {
+      p4SetStatus('p4PricingStatus', `Gagal menyimpan pricing: ${error.message}`, true);
+    }
+  });
+}
+
+async function p4DownloadExport(payload) {
+  const response = await p4Api('/api/export', { method: 'POST', body: JSON.stringify(payload) });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Ekspor gagal (${response.status})`);
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') || '';
+  const match = /filename="([^"]+)"/i.exec(disposition);
+  const filename = match ? match[1] : `ekspor.${payload.format || 'md'}`;
+  const url = URL.createObjectURL(blob);
+  const anchor = p4El('a', { href: url, download: filename });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function p4ExportCurrent() {
+  return p4WithBusy(async () => {
+    const markdown = $('#out').value;
+    if (!markdown.trim()) { p4SetStatus('p4ExportStatus', 'Draf editor kosong.', true); return; }
+    const format = p4Text('p4ExportFormat').value;
+    p4SetStatus('p4ExportStatus', 'Menyiapkan ekspor…');
+    try {
+      await p4DownloadExport({ format, articles: [{ markdown, focusKeyword: $('#focusKeyword')?.value || undefined, title: $('#topic').value || undefined }] });
+      p4SetStatus('p4ExportStatus', `Ekspor .${format} diunduh.`);
+    } catch (error) { p4SetStatus('p4ExportStatus', error.message, true); }
+  });
+}
+
+function p4ExportPaste() {
+  return p4WithBusy(async () => {
+    const raw = p4Text('p4ExportPaste').value;
+    if (!raw.trim()) { p4SetStatus('p4ExportStatus', 'Tempel minimal satu artikel.', true); return; }
+    const parts = raw.split(/\r?\n---\r?\n/).map((part) => part.trim()).filter(Boolean);
+    const format = p4Text('p4ExportFormat').value;
+    p4SetStatus('p4ExportStatus', 'Menyiapkan ekspor…');
+    try {
+      await p4DownloadExport({ format, articles: parts.map((markdown) => ({ markdown })) });
+      p4SetStatus('p4ExportStatus', `Ekspor .${format} (${parts.length} artikel) diunduh.`);
+    } catch (error) { p4SetStatus('p4ExportStatus', error.message, true); }
+  });
+}
+
+function p4ExportJobs() {
+  return p4WithBusy(async () => {
+    const jobIds = [...p4Text('p4JobList').querySelectorAll('input[data-p4-job]:checked')].map((box) => box.dataset.p4Job);
+    if (!jobIds.length) { p4SetStatus('p4ExportStatus', 'Centang minimal satu job di Job Queue.', true); return; }
+    const format = p4Text('p4ExportFormat').value;
+    p4SetStatus('p4ExportStatus', 'Menyiapkan ekspor…');
+    try {
+      await p4DownloadExport({ format, jobIds });
+      p4SetStatus('p4ExportStatus', `Ekspor .${format} (${jobIds.length} job) diunduh.`);
+    } catch (error) { p4SetStatus('p4ExportStatus', error.message, true); }
+  });
+}
+
+async function p4RefreshAll() {
+  await Promise.allSettled([p4LoadAutomationStatus(), p4LoadJobs(), p4LoadWorkflows(), p4LoadSchedules(), p4LoadSites()]);
+  p4SyncPolling();
+}
+
+function p4Init() {
+  for (const key of ['automation', 'publishing', 'usage']) {
+    const el = p4Text(key);
+    if (!el) continue;
+    if (typeof IntersectionObserver === 'function') {
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.target !== el) continue;
+          p4State.visible[key] = entry.isIntersecting;
+          if (entry.isIntersecting) {
+            if (key === 'automation') { p4LoadJobs().catch(() => {}); p4LoadWorkflows().catch(() => {}); p4LoadAutomationStatus().catch(() => {}); }
+            if (key === 'publishing') { p4LoadSites().catch(() => {}); p4LoadSchedules().catch(() => {}); p4LoadAutomationStatus().catch(() => {}); }
+            if (key === 'usage') { p4LoadPricing().catch(() => {}); }
+          }
+        }
+        p4SyncPolling();
+      }, { rootMargin: '80px' });
+      observer.observe(el);
+    } else {
+      p4State.visible[key] = true;
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) p4StopPolling();
+    else p4SyncPolling();
+  });
+  window.addEventListener('pagehide', p4StopPolling);
+
+  p4Text('p4BulkSubmit').addEventListener('click', p4BulkSubmit);
+  p4Text('p4JobsRefresh').addEventListener('click', () => p4WithBusy(() => p4LoadJobs()));
+  p4Text('p4JobStatus').addEventListener('change', () => p4WithBusy(() => p4LoadJobs()));
+  p4Text('p4JobBatch').addEventListener('change', () => p4WithBusy(() => p4LoadJobs()));
+  p4Text('p4WorkflowRefresh').addEventListener('click', () => p4WithBusy(() => p4LoadWorkflows()));
+
+  p4Text('p4SiteSave').addEventListener('click', p4SiteSave);
+  p4Text('p4SiteReset').addEventListener('click', () => { p4State.editingSiteId = ''; p4FillSiteForm(null); p4SetStatus('p4SiteStatus', 'Form dibersihkan.'); });
+  p4Text('p4SiteTest').addEventListener('click', p4SiteTestForm);
+  p4Text('p4SiteDelete').addEventListener('click', () => {
+    const id = p4State.editingSiteId;
+    if (!id) { p4SetStatus('p4SiteStatus', 'Pilih situs lewat tombol Edit di daftar sebelum menghapus.', true); return; }
+    const site = p4State.sites.find((item) => item.id === id);
+    p4WithBusy(async () => {
+      if (!confirm(`Hapus situs "${site?.name || id}"?`)) return;
+      try {
+        await p4Json(`/api/sites/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        p4State.editingSiteId = '';
+        p4FillSiteForm(null);
+        p4SetStatus('p4SiteStatus', 'Situs dihapus.');
+        await p4LoadSites();
+      } catch (error) { p4SetStatus('p4SiteStatus', error.message, true); }
+    });
+  });
+
+  p4Text('p4SchCreate').addEventListener('click', p4ScheduleCreate);
+  p4Text('p4SchRefresh').addEventListener('click', () => p4WithBusy(async () => { await p4LoadSchedules(); await p4LoadAutomationStatus(); }));
+
+  p4Text('p4UsageLoad').addEventListener('click', p4UsageLoad);
+  p4Text('p4PricingReload').addEventListener('click', p4LoadPricing);
+  p4Text('p4PricingAdd').addEventListener('click', () => {
+    p4State.pricing.entries.push({ provider: '', model: '', inputPer1M: 0, outputPer1M: 0 });
+    p4RenderPricingRows();
+  });
+  p4Text('p4PricingSave').addEventListener('click', p4PricingSave);
+
+  p4Text('p4ExportCurrent').addEventListener('click', p4ExportCurrent);
+  p4Text('p4ExportPasteBtn').addEventListener('click', p4ExportPaste);
+  p4Text('p4ExportJobs').addEventListener('click', p4ExportJobs);
+
+  p4FillSiteForm(null);
+  p4LoadAutomationStatus().catch(() => p4SetStatus('p4AutomationStatus', 'Status otomasi tidak tersedia.', true));
+  p4LoadSites().catch(() => {});
+  p4LoadJobs().catch(() => p4SetStatus('p4JobsStatus', 'Gagal memuat job (periksa password/auth).', true));
+  p4LoadWorkflows().catch(() => p4SetStatus('p4WorkflowStatus', 'Gagal memuat workflow.', true));
+  p4LoadSchedules().catch(() => p4SetStatus('p4SchStatus', 'Gagal memuat jadwal.', true));
+  p4LoadPricing().catch(() => {});
+  p4SyncPolling();
+}
+
+p4Init();
 </script>
 </body>
 </html>

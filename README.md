@@ -23,6 +23,13 @@ Server membaca .env saat mulai. Variabel yang sudah ada di lingkungan proses leb
 | `APP_PASSWORD` | Kata sandi aplikasi. Jika kosong, aplikasi tidak meminta kata sandi. |
 | `MAX_TOKENS` | Kosong memakai hitungan berdasarkan target kata. `0` tidak mengirim `max_tokens`. Bilangan bulat positif menetapkan batas token router. |
 | `SEARCH_PROVIDERS`, `SEARXNG_URL` | Urutan penyedia berita dan URL dasar SearXNG. |
+| `DATA_DIR` | Direktori data Phase 4 (sites, jobs, schedules, pricing, usage, artikel). Default `./data`, diabaikan Git. |
+| `SITE_SECRET_KEY` | Kunci enkripsi kata sandi aplikasi WordPress. Wajib sebelum menyimpan situs berkredensial; tanpa kunci, `POST /api/sites` ditolak 400. |
+| `ALLOW_INSECURE_WP` | Default `false`: URL situs wajib HTTPS. `true` hanya untuk WordPress lokal tanpa TLS. |
+| `AUTO_PUBLISH_ENABLED` | Default `false`: jadwal due berhenti di `awaiting-approval`. `true` mengizinkan auto-publish hanya bila jadwal juga dibuat dengan `autoPublish: true` dan job sudah `completed`. |
+| `WORKFLOW_AUTO_APPROVE` | Default `false`: tahap review workflow selesai, job tetap berhenti di `awaiting-approval`. `true` menandai review selesai otomatis; publish tetap butuh target eksplisit. |
+| `JOB_CONCURRENCY` | Batas worker job paralel, clamp 1–5, default 2. |
+| `MAX_BATCH_ITEMS` | Batas item per batch, clamp 1–100, default 50. |
 
 ## Tulis artikel
 
@@ -52,6 +59,35 @@ Di Draf tersedia:
 
 Semua panel memakai `/api/analysis`. Hasil yang selesai setelah draf berubah diabaikan, dan tombol aksi memakai pembatalan serta indikator sibuk yang sama dengan alur menulis.
 
+## Otomasi, publikasi, dan biaya
+
+Panel baru: **04 · Otomasi** (`#automation`), **05 · Publikasi** (`#publishing`), dan **06 · Biaya & Ekspor** (`#usage`). Semua rute Phase 4 melewati pemeriksaan `X-App-Password` seperti rute lama.
+
+- **Bulk generator dan antrean job**: daftar kata kunci per baris menjadi batch job (`generate` atau `workflow`); item kosong dilewati dan dilaporkan. Worker berjalan di proses server yang sama dengan default 2 job paralel (`JOB_CONCURRENCY`, clamp 1–5) dan maksimum 50 item per batch (`MAX_BATCH_ITEMS`, clamp 1–100). Status: `pending`, `running`, `completed`, `failed`, `cancelled`, plus `awaiting-approval`, `publishing`, `needs-reconcile`. Progres/tahap/error aman tersimpan; retry dibatasi `maxAttempts` (default 3); cancel memakai `AbortController`; state yatim dipulihkan saat restart.
+- **WordPress publishing**: create/publish ke `/wp-json/wp/v2/posts`, update bila `postId` ada, resolusi kategori/tag (istilah baru hanya dibuat bila diminta), upload featured image multipart, dan uji koneksi `/users/me`. Kata sandi aplikasi dienkripsi AES-256-GCM di `sites.json`; respons API, job, ekspor, dan log/error tidak memuat kata sandi (hanya `hasCredential` atau `[REDACTED]`).
+- **Multi-site**: CRUD situs di panel Publikasi. URL wajib HTTPS kecuali `ALLOW_INSECURE_WP=true`. Saat edit, `appPassword` kosong mempertahankan kredensial lama dan `null` menghapusnya. `SITE_SECRET_KEY` wajib sebelum situs berkredensial dapat disimpan. Default per situs (model, bahasa, gaya, sudut, panjang, suara merek, catatan, status WordPress, kategori/tag/author) dipakai saat job dibuat. Hapus ditolak `409` bila ada job atau jadwal aktif untuk situs itu.
+- **Scheduler**: menyimpan waktu lokal, zona (default `Asia/Jakarta`), dan `scheduledFor` UTC. Zona tidak dikenal dan waktu yang tidak ada karena DST ditolak `400`; waktu ambigu ditandai `ambiguous`. **Auto-publish nonaktif secara default** (`AUTO_PUBLISH_ENABLED=false`): jadwal due berubah ke `awaiting-approval`. Publish otomatis hanya berjalan bila env aktif, jadwal dibuat dengan `autoPublish: true`, dan job sudah `completed`. Publish manual butuh approval eksplisit. Restart mengubah publish yang belum selesai menjadi `needs-reconcile`, tanpa mengulang otomatis.
+- **Token dan biaya**: ledger hanya mencatat `usage` yang dilaporkan provider. Bila tidak ada, token `null` dan `usageAvailable: false` — tidak pernah diisi nol atau dikarang. Biaya hanya dihitung dari `pricing.json` yang dikonfigurasi; tanpa tarif, `cost: null` dan `priced: false`. Ringkasan mendukung `jobId`, `siteId`, `from`, `to`, dan `groupBy=day|provider|model|site`.
+- **Ekspor**: `md`, `html`, `json` untuk draf editor, artikel tempelan, atau job tercentang. Metadata SEO (`title`, `excerpt`, `focusKeyword`, `slug`, `wordCount`, `wordpress`) dipertahankan; HTML meng-escape HTML mentah dan hanya menautkan URL `http(s)` tanpa kredensial. Single dan batch (maksimum 100 artikel) didukung.
+- **Workflow otomasi**: tahap `research → outline → generate → seo → review → publish`. Default berhenti di `awaiting-approval` sebelum publish; `WORKFLOW_AUTO_APPROVE=true` hanya menandai review selesai otomatis, publish tetap butuh persetujuan/target eksplisit. Error tahap disanitasi, dan retry melanjutkan dari tahap yang sudah selesai.
+
+### Rute API Phase 4
+
+- Situs: `GET/POST /api/sites`, `GET/PUT/PATCH/DELETE /api/sites/:id`, `POST /api/sites/:id/test`
+- Job: `GET/POST /api/jobs`, `GET /api/jobs/:id`, `POST /api/jobs/:id/{cancel,retry,approve,publish}`, `POST /api/jobs/batch/:batchId/cancel`
+- Jadwal: `GET/POST /api/schedules`, `GET/PATCH/PUT/DELETE /api/schedules/:id`, `POST /api/schedules/:id/{cancel,publish-now}`
+- Token/biaya: `GET /api/usage`, `GET/PUT/PATCH/POST /api/pricing`
+- Ekspor: `POST /api/export`
+- Workflow/otomasi: `GET/POST /api/workflows`, `GET /api/workflows/:id`, `POST /api/workflows/:id/{advance,resume,cancel,approve}`, `GET /api/automation/status`, `POST /api/automation/tick`
+
+### Batasan Phase 4
+
+- Persistensi JSON mengasumsikan satu proses Node; multi-proses/multi-instance tidak didukung tanpa lock eksternal.
+- Mode file `0o600`/`0o700` dan fsync direktori bersifat best-effort; di Windows chmod/fsync direktori bisa tidak efektif.
+- Tidak ada integrasi WordPress, router, atau pencarian nyata yang diverifikasi; seluruh tes Phase 4 memakai transport tiruan.
+- Tidak ada tombol unduh per baris job di UI; ekspor job memakai centang lalu **Ekspor job tercentang**, dan unggah featured image hanya tersedia sebagai fungsi server/test.
+- Timer scheduler baru mulai saat server dijalankan lewat `node server.js` (`npm start`); saat diimpor untuk tes, timer tidak berjalan otomatis.
+
 ## Deploy dengan aaPanel
 
 Jalankan `node server.js` sebagai proyek Node atau lewat PM2. Arahkan reverse proxy ke `127.0.0.1:3000`. Matikan buffering dengan `proxy_buffering off;` dan atur `proxy_read_timeout 300s;` agar hasil bisa tampil selama penulisan.
@@ -70,4 +106,4 @@ Link Google News tidak bisa di-resolve, jadi hanya judul yang masuk prompt.
 Ekstraksi hanya menerima URL HTTP(S) tanpa kredensial. Semua alamat DNS harus publik, dan koneksi memakai alamat yang sudah diperiksa dengan tetap mempertahankan hostname untuk HTTP dan TLS. Setiap pengalihan diperiksa ulang. Batas ekstraksi: tiga pengalihan, delapan detik total, dan 1,5 MB respons HTML per sumber. Jika ekstraksi gagal atau ditolak, API tetap mengembalikan URL asli dengan teks kosong.
 
 ## Tes
-Jalankan `npm test` (Node 18+). Tes ekstraksi memakai DNS dan transport tiruan, tanpa koneksi jaringan. Tes Phase 3 memakai extractor dan pencarian tiruan, tanpa panggilan keluar.
+Jalankan `npm test` (Node 18+). Tes ekstraksi memakai DNS dan transport tiruan, tanpa koneksi jaringan. Tes Phase 3 memakai extractor dan pencarian tiruan, tanpa panggilan keluar. Tes Phase 4 memakai router, pencarian, ekstraksi, dan WordPress tiruan; tidak ada panggilan jaringan nyata.

@@ -250,3 +250,346 @@ Bukti terbaru: `npm test` lulus 47/47, termasuk enam tes editorial. Router mock 
 - [x] Fase 1 ditutup; hasil 41/41 dibatasi pada run yang dilaporkan dan celah dicatat dalam backlog.
 - [ ] Fase 2 diizinkan: desain responsif dan aksesibilitas sesuai kontrak.
 - [x] Fase 3 diimplementasikan: enam fitur, rute `/api/analysis`, tes, dan dokumentasi.
+- [x] Fase 4 diimplementasikan: otomasi, antrean job, publish WordPress, multi-site, scheduler, token/biaya, ekspor, workflow, tes, dan dokumentasi.
+
+## Phase 4 — Automation & Publishing
+
+Status: **terimplementasi dan terverifikasi lewat tes otomatis** (bukan integrasi live). Verifikasi 19 Desember 2026 pada Node.js v24.22.2: `npm test` = **100 tes, 100 lulus, 0 gagal** (27 tes baru di `test/phase4.test.js`; 73 tes lama tetap lulus). `node --check server.js` dan seluruh `lib/*.js` lolos. `data/` tidak ada di workspace dan diabaikan `.gitignore`. Tidak ada integrasi WordPress, router, atau pencarian nyata yang diuji.
+
+Batasan yang dipegang:
+
+- Tetap memakai Node.js 18+ tanpa dependensi baru. Gunakan built-in `node:http`, `node:https`, `node:fs`, `node:path`, `node:crypto`, `node:test`, `fetch`, `AbortController`, `Intl`, dan `node:events`. Tidak ada framework, bundler, atau build step.
+- API dan perilaku Phase 1–3 yang sudah ada dipertahankan. Rute lama tetap di [`route()`](server.js:1464); penambahan dilakukan lewat dispatch baru, bukan rewrite.
+- Semua data persisten berada di bawah direktori `data/` yang ditambahkan ke `.gitignore` (dan `DATA_DIR` dapat dioverride untuk tes). Tidak ada data yang ditulis ke file sumber yang terlacak.
+- Tidak ada publish otomatis tanpa persetujuan eksplisit. Default `AUTO_PUBLISH_ENABLED=false` dan approval manusia tetap menjadi gerbang sebelum publish.
+- Kredensial WordPress hanya ada di server, terenkripsi, tidak pernah dikirim ke browser/log/error/ekspor.
+
+### Status implementasi terverifikasi (4.0–4.10)
+
+| Area | Status | Bukti kode/tes |
+|---|---|---|
+| `lib/store.js` | Selesai | `JsonStore`, `atomicWriteJson()`, `fsyncDir()`, karantina file rusak, antrean tulis `enqueue()`, mode `0o600`/`0o700`. Dipakai seluruh modul Phase 4. |
+| `lib/redact.js` | Selesai | `redactSecret()`, `redactSite()` (hapus `appPassword`, tambah `hasCredential`), `safeError()`, redaksi `Basic`/`Bearer`/kredensial URL. |
+| `lib/sites.js` | Selesai | `SiteStore` CRUD, AES-256-GCM `encryptPassword()`/`decryptPassword()` (scrypt), validasi URL HTTPS default, `getWithPassword()`, `testConnection()`. |
+| `lib/wordpress.js` | Selesai | `testWordPressConnection()`, `createWordPressPost()`, `updateWordPressPost()`, `publishArticle()`, `resolveTerms()`, `uploadFeaturedImage()` multipart manual, `reconcilePostBySlug()`, redirect manual 3 hop, timeout 15 detik, batas respons 2 MB. |
+| `lib/markdown.js` | Selesai | `markdownToHtml()` meng-escape HTML mentah, `safeHref()`, `slugify()`, `escapeHtml()`. |
+| `lib/jobs.js` | Selesai | `JobQueue`: batch, status, retry (`maxAttempts` default 3), cancel via AbortController, semaphore `JOB_CONCURRENCY`, pemulihan restart, `publishJob()` dengan lock `publishAttempt`. |
+| `lib/tokens.js` | Selesai | `TokenLedger`, `extractUsage()`, `costFor()`, `summarizeUsage()` dengan `usageAvailable`/`priced`; token null bila tidak dilaporkan. |
+| `lib/export.js` | Selesai | `exportArticle()`, `exportBatch()` format `md`/`html`/`json`, metadata SEO + WordPress dipertahankan, batas 100 artikel. |
+| `lib/scheduler.js` | Selesai | `Scheduler`, `zonedLocalToUtc()`, `nextDue()`, tick 20 detik `.unref()`, reschedule/cancel/approve/publish-now, lock `publishing`, default `Asia/Jakarta`, penolakan DST gap, flag ambigu. |
+| `lib/automation.js` | Selesai | `runWorkflow()` tahap `research→outline→generate→seo→review`, artifact per job, error tersanitasi, resume tahap selesai; publish tidak dipanggil di workflow. |
+| `server.js` | Selesai | `phase4()` dispatcher, `Phase4Runtime`, `generateArticleCore()`/`requestEditorialCore()` (refaktor tanpa mengubah SSE lama), `isPhase4Route()`, dispatch sebelum filter lama di `route()`. |
+| `public/index.html` | Selesai | Section `#automation`, `#publishing`, `#usage`; nav rail + drawer; handler `p4*`; polling visibility-aware; tanpa `localStorage`/`innerHTML` di kode Phase 4. |
+| `test/phase4.test.js` | Selesai | 27 tes unit/integrasi dengan transport tiruan. |
+| `README.md`, `.env.example`, `.gitignore` | Selesai | Variabel Phase 4 terdokumentasi; `/data/` diabaikan. |
+
+### Deviasi dari rencana awal
+
+- `JOB_CONCURRENCY` default **2** (rencana awal menulis 1), clamp 1–5; `MAX_BATCH_ITEMS` default **50**, clamp 1–100.
+- `publishArticle(site, article, options, deps)` memakai argumen keempat `deps` (transport/fetch) agar dapat diuji; pemanggil `JobQueue.publishJob()`/`Scheduler` meneruskan deps.
+- `module.exports` di `server.js` selalu diisi (termasuk saat dijalankan lewat `npm start`) karena `lib/export.js` melakukan `require('../server')` lazy untuk `splitArticle()`/`formatArticle()`.
+- Rute tambahan di luar rencana awal ikut diimplementasikan: `POST /api/jobs/:id/publish`, `GET/POST /api/workflows`, `GET /api/workflows/:id`, `POST /api/workflows/:id/{advance,resume,cancel,approve}`, `GET /api/automation/status`, `POST /api/automation/tick`, serta alias `PATCH/POST` untuk `/api/pricing`.
+- Workflow tidak pernah memanggil publish; `approve` tanpa `publish: true` hanya menandai approval. Auto-publish scheduler mensyaratkan job sudah `completed` (`schedule.autoPublish === true` dan `AUTO_PUBLISH_ENABLED=true`), bukan sekadar approval.
+- `WORKFLOW_AUTO_APPROVE=true` hanya menyelesaikan tahap `review` otomatis; job tetap `awaiting-approval`.
+- Penulisan atomik: chmod `0o600`/`0o700` dan fsync direktori adalah best-effort/no-op di Windows.
+- `runWorkflow()` mengembalikan `awaitingApproval: true` dan `usageId: ''`; usage automation dicatat saat tahap `generate` selesai.
+- `sourceBlocklist`/`P4_LIMITS` membatasi sumber Phase 4 ke 8, konsisten dengan Phase 3.
+
+### Hasil tes terverifikasi
+
+- `npm test` (Node.js v24.22.2): **100 tests, 100 pass, 0 fail** — 73 tes Phase 1–3 + 27 tes `test/phase4.test.js`.
+- Cakupan 27 tes Phase 4: multi-site (4), WordPress (4), job queue (6), scheduler (5), token/biaya (2), ekspor (2), workflow (3), auth (1), UI statis (1). Seluruhnya memakai transport router/WordPress/pencarian/ekstraksi tiruan; tidak ada panggilan jaringan nyata.
+- `node --check server.js` dan `node --check` untuk 10 file `lib/*.js`: lolos.
+- Scan `TODO/FIXME/placeholder/stub/not implemented/fake` di `server.js` dan `lib/*.js`: tidak ada temuan.
+- Audit credential logging: `lib/wordpress.js` hanya menaruh Basic auth di header (tidak dilog), error memakai kode aman; `lib/sites.js` tidak merender plaintext; `console.error` di `lib/jobs.js:354,374`, `lib/scheduler.js:150`, `lib/store.js:93,95,116` memakai `safeError()`/nama file saja. Tes marker sintetis memastikan rahasia tidak muncul di respons, error, job, atau log.
+- `data/` tidak ada di workspace; `.gitignore` memuat `/data/`.
+
+### Batasan dan item terbuka Phase 4
+
+- Tidak ada uji live terhadap WordPress, router, atau penyedia pencarian; hanya transport tiruan.
+- Persistensi JSON hanya untuk satu proses; tidak ada lock lintas proses/instance.
+- Mode file dan fsync direktori tidak efektif di sebagian platform (Windows).
+- UI belum punya tombol unduh per baris job; ekspor job lewat centang lalu **Ekspor job tercentang**. Upload featured image belum punya jalur UI, hanya fungsi server/tes.
+- Timer scheduler hanya mulai saat `node server.js`; impor untuk tes tidak menyalakan timer.
+- Verifikasi browser interaktif (enam lebar, keyboard, kontras) untuk section Phase 4 belum dijalankan; bukti UI saat ini adalah tes statis.
+- `phase4` masih memakai `getPhase4Runtime()` global per proses; reset hanya untuk tes. Operasi paralel lintas instance tetap di luar cakupan.
+
+### 4.0 File dan simbol yang akan ditambah atau disentuh
+
+| File | Peran |
+|---|---|
+| `lib/store.js` | `JsonStore` durable, `atomicWriteJson()`, antrean tulis per file, karantina file rusak, `DataDir` helper. |
+| `lib/redact.js` | `redactSecret()`, `redactSite()`, `safeError()`, daftar secret terkonfigurasi. |
+| `lib/sites.js` | `SiteStore`: CRUD multi-site, validasi URL, enkripsi kata sandi aplikasi WordPress, default per situs. |
+| `lib/wordpress.js` | `wordpressRequest()`, `testWordPressConnection()`, `createWordPressPost()`, `updateWordPressPost()`, `resolveTerms()`, `uploadFeaturedImage()`, `reconcilePostBySlug()`. Transport diinjeksi lewat `deps.fetch` untuk tes. |
+| `lib/markdown.js` | `markdownToHtml()` server-side yang aman (escaped, tanpa HTML mentah), turunan dari `splitArticle()`/`sanitizeOutput()`. |
+| `lib/jobs.js` | `JobQueue`, transisi status, retry, cancel, concurrency semaphore, pemulihan restart, `runJob()`. |
+| `lib/tokens.js` | `TokenLedger`, `recordUsage()`, `costFor()`, `summarizeUsage()`. |
+| `lib/export.js` | `exportArticle()`, `exportBatch()` untuk Markdown, HTML, dan JSON dengan metadata SEO dipertahankan. |
+| `lib/scheduler.js` | `Scheduler`, `zonedLocalToUtc()`, `nextDue()`, tick, reschedule, cancel, penguncian publish. |
+| `lib/automation.js` | `runWorkflow()`, status per tahap, approval gate, resume dari tahap gagal. |
+| `server.js` | Tambah `phase4()` dispatcher dan rute baru di [`route()`](server.js:1464); refaktor kecil `generate()`/`editorial()` menjadi fungsi inti agar dapat dipakai worker tanpa mengubah SSE lama; ekspor simbol baru di [`module.exports`](server.js:1538). |
+| `public/index.html` | Nav baru, section UI, form situs, antrean job, scheduler, approval, dashboard token/biaya, ekspor, panel workflow; memakai token CSS yang sudah ada. |
+| `test/phase4.test.js` | Tes unit/integrasi Phase 4 dengan transport router, pencarian, ekstraksi, dan WordPress tiruan; tanpa jaringan nyata. |
+| `README.md`, `.env.example`, `.gitignore` | Dokumentasi perilaku terverifikasi, placeholder env, dan `data/` diabaikan. |
+
+Prinsip refaktor `server.js`: [`generate()`](server.js:492) tetap menjadi pembungkus SSE dan tetap lulus tes lama. Logika non-streaming dipindah ke `collectArticle()` yang sudah ada ([`collectArticle()`](server.js:586)) dan helper baru `generateArticleCore(body, deps)` yang mengembalikan `{ article, warning, violations, usage }`. [`editorial()`](server.js:641) memanggil `requestEditorialCore(body, deps)`; pembungkus HTTP lama dipertahankan. Dengan begitu worker Phase 4 memakai [`buildMessages()`](server.js:411), [`loadSkills()`](server.js:370), [`selectSkills()`](server.js:381), [`sanitizeOutput()`](server.js:287), [`detectViolations()`](server.js:386), [`normalizeItalics()`](server.js:326), [`splitArticle()`](server.js:301), [`formatArticle()`](server.js:317), dan [`countBodyWords()`](server.js:321) yang sama.
+
+Analisis Phase 3 yang dipakai ulang oleh workflow: [`searchNews()`](server.js:135), [`extractOne()`](server.js:257), [`manageSources()`](server.js:949), [`analyzeKeywords()`](server.js:787), [`analyzeSerpData()`](server.js:869), [`analyzeFacts()`](server.js:1068), [`analyzeSeo()`](server.js:1189), dan [`analyzeLinks()`](server.js:1365). Publish tidak mengubah fungsi-fungsi tersebut.
+
+### 4.1 Penyimpanan durable dan format file
+
+Struktur direktori data (semua diabaikan Git):
+
+```text
+data/
+  sites.json          # versi, daftar situs; kata sandi terenkripsi
+  jobs.json           # versi, daftar job; tidak menyimpan isi artikel lengkap
+  schedules.json      # versi, daftar jadwal
+  pricing.json        # tarif provider/model
+  usage/YYYY-MM.json  # ledger token per bulan
+  articles/<jobId>.json  # artefak workflow dan draf per job
+```
+
+Setiap file JSON memakai bentuk `{ "version": 1, "updatedAt": "<ISO>", ... }`. `JsonStore` menyediakan:
+
+- `load(file, fallback)`: baca sekali saat start; JSON rusak dipindah ke `<file>.corrupt-<timestamp>` lalu mulai dari fallback dengan log aman (tanpa isi file).
+- `save(file, value)`: serialisasi per file dengan promise chain agar dua request tidak menulis bersamaan. Tulis ke `<file>.<pid>.<counter>.tmp` di direktori yang sama, `fsync` file, tutup, lalu `fs.rename()` atomik ke nama akhir. `fsync` direktori dilakukan bila platform memungkinkan. Tulis ulang state job dan transisi schedule dilakukan sebelum efek samping jaringan.
+- Mode file `0o600` untuk `sites.json` dan file yang memuat rahasia; direktori `0o700` bila didukung.
+- Batas ukuran body API tetap memakai [`readBody()`](server.js:475) dengan batas 1 MB. Penulisan file besar (draf) dilakukan sebagai file terpisah per job.
+
+Pembatasan yang diakui: penyimpanan ini mengasumsikan satu proses Node. Multi-proses/multi-instance tidak didukung tanpa lock eksternal; dokumentasikan di README.
+
+### 4.2 Multi-site management
+
+Bentuk situs yang disimpan di `data/sites.json`:
+
+```json
+{
+  "id": "site_<random>",
+  "name": "Contoh",
+  "url": "https://contoh.id",
+  "username": "editor",
+  "appPassword": { "iv": "...", "tag": "...", "data": "..." },
+  "wordpress": {
+    "defaultStatus": "draft",
+    "defaultCategoryIds": [],
+    "defaultTags": [],
+    "defaultAuthorId": null
+  },
+  "defaults": {
+    "model": "", "lang": "id", "tone": "netral", "angle": "praktis",
+    "words": 1200, "notes": "", "brandVoice": "", "outline": "",
+    "skills": [], "articleFormat": "excerpt"
+  },
+  "hasCredential": true,
+  "createdAt": "<ISO>",
+  "updatedAt": "<ISO>"
+}
+```
+
+- Kata sandi aplikasi WordPress dienkripsi AES-256-GCM memakai kunci dari env `SITE_SECRET_KEY` (diturunkan dengan `scrypt` + salt acak per situs) dan IV acak per enkripsi. Jika `SITE_SECRET_KEY` kosong, pembuatan/ubah situs yang membawa kata sandi ditolak `400` dengan pesan bahwa kunci belum diatur; tidak ada fallback menyimpan kata sandi plaintext. `.env.example` hanya berisi placeholder `SITE_SECRET_KEY=`.
+- Respons API memakai `redactSite(site)`: `appPassword` dan field kripto dihapus, diganti `hasCredential: boolean`. Kata sandi tidak pernah muncul di daftar, GET detail, error, log, job, ekspor, maupun HTML.
+- URL situs divalidasi dengan [`webUrl()`](server.js:52): hanya `http:`/`https:`, tanpa kredensial di URL. Default menolak `http:`; `ALLOW_INSECURE_WP=true` diperlukan untuk WordPress lokal tanpa TLS. Semua redirect dicek ulang; permintaan WordPress memakai timeout 15 detik dan batas ukuran respons.
+- `username` boleh dikembalikan ke UI (bukan rahasia); kata sandi hanya dikirim sekali dari input `type=password` ke server, dikosongkan setelah simpan, dan tidak pernah masuk `localStorage`. Indikator hanya `hasCredential`.
+
+Endpoint (semua melewati auth [`authorize()`](server.js:626) kecuali `/api/config`):
+
+| Method + path | Payload | Hasil |
+|---|---|---|
+| `GET /api/sites` | — | Daftar situs teredaksi. |
+| `POST /api/sites` | `name`, `url`, `username`, `appPassword`, `wordpress`, `defaults` | Situs dibuat; rahasia tidak dikembalikan. |
+| `GET /api/sites/:id` | — | Detail teredaksi. |
+| `PUT /api/sites/:id` | Field yang diubah; `appPassword` opsional (kosong = pertahankan, `null` = hapus) | Situs diperbarui. |
+| `DELETE /api/sites/:id` | — | `409` bila ada job pending/running atau jadwal aktif untuk situs; selain itu dihapus. |
+| `POST /api/sites/:id/test` | — | Uji koneksi dan izin WordPress; hasil tanpa rahasia. |
+
+Default per situs dipakai oleh bulk generator dan workflow bila payload tidak menyediakan field. UI Brief tetap memakai preset browser yang ada ([`savePreset`](public/index.html:913), [`loadPreset`](public/index.html:922)); saat membuat job, UI mengirim snapshot Brief dan/atau `siteId` sehingga preset lokal dan default server tidak saling menimpa.
+
+### 4.3 WordPress integration
+
+- Base REST dibentuk dari `site.url` + `/wp-json/wp/v2`; tidak mengikuti environment lain. Autentikasi memakai header `Authorization: Basic base64(username:appPassword)`; header tidak pernah dilog atau dimasukkan ke `safeError()`.
+- `testWordPressConnection(site, deps)`: `GET /users/me?context=edit` (atau `/users/me`) dengan timeout; sukses 200 menghasilkan `{ ok, user: { id, name }, capabilities? }`; gagal dipetakan ke kode aman (`auth-failed`, `not-found`, `network`, `invalid-response`) tanpa body mentah yang bisa memuat rahasia.
+- `createWordPressPost(site, payload, deps)`: `POST /posts` dengan `title`, `content` HTML dari `markdownToHtml()`, `excerpt`, `slug`, `status` (`draft` atau `publish`), `categories`, `tags`, `featured_media`, `author` bila diisi. `updateWordPressPost()` memakai `POST /posts/:id` bila `wordpressPostId` sudah ada.
+- Kategori dan tag: `resolveTerms(site, kind, namesOrIds, deps)` membaca `GET /categories` atau `GET /tags` (pagination), memakai ID yang ada, dan hanya membuat istilah baru bila user secara eksplisit mengizinkan (`createMissingTerms: true`). Nama dinormalisasi dan dibatasi panjangnya.
+- Featured image: `uploadFeaturedImage(site, { filename, contentType, buffer, altText }, deps)` mengirim multipart ke `POST /media` dengan `Content-Disposition` aman, lalu mengembalikan media ID. Multipart dibangun manual dengan `Buffer` agar tidak bergantung pada dukungan `FormData`/`Blob` Node 18 yang tidak konsisten.
+- Hasil publish disimpan pada job/schedule: `wordpress: { siteId, postId, url, status, publishedAt, slug }`. URL hasil divalidasi dengan [`webUrl()`](server.js:52) sebelum ditampilkan; UI merender sebagai tautan `rel="noopener noreferrer"`.
+- Idempotensi: sebelum create, worker mengambil lock publish di job dan menyimpan `publishAttempt` (`siteId`, `slug`, `idempotencyKey`, `startedAt`). Jika `wordpressPostId` sudah ada, lakukan update, bukan create. Jika proses mati di tengah create, state dipulihkan sebagai `needs-reconcile` dan tidak otomatis membuat post kedua; `reconcilePostBySlug()` dapat memeriksa `GET /posts?slug=...&status=any` atas perintah eksplisit.
+- Slug digest menghasilkan slug URL-safe dari judul Markdown; konflik slug ditangani WordPress dan dikembalikan sebagai error yang bisa di-retry atau diganti judul/slug.
+
+### 4.4 Job queue dan bulk generator
+
+Job adalah unit kerja per artikel; batch adalah kumpulan job yang berbagi `batchId`.
+
+```json
+{
+  "id": "job_<random>",
+  "batchId": "batch_<random>",
+  "type": "generate | workflow",
+  "status": "pending | running | completed | failed | cancelled",
+  "keyword": "cloud backup untuk UMKM",
+  "siteId": "site_...",
+  "brief": { "model": "...", "lang": "id", "tone": "netral", "angle": "praktis", "words": 1200, "notes": "", "brandVoice": "", "outline": "", "skills": [], "articleFormat": "excerpt" },
+  "stage": "research | outline | generate | seo | review | publish | done",
+  "stages": [{ "name": "research", "status": "pending|running|completed|failed|skipped|awaiting-approval", "startedAt": "", "finishedAt": "", "error": "", "summary": {} }],
+  "progress": { "percent": 0, "message": "" },
+  "attempts": 0,
+  "maxAttempts": 3,
+  "cancelRequested": false,
+  "error": "",
+  "usageId": "",
+  "exportId": "job_...",
+  "wordpress": null,
+  "createdAt": "", "updatedAt": "", "startedAt": "", "finishedAt": ""
+}
+```
+
+- Status dan transisi: `pending → running → completed | failed | cancelled`; `failed → pending` lewat retry; `running → cancelled` lewat `cancelRequested` dan `AbortController`. `completed`/`cancelled` tidak kembali otomatis. Retry menaikkan `attempts` hingga `maxAttempts` (default 3) dengan backoff eksponensial singkat; error disimpan dengan `safeError()`.
+- Concurrency: semaphore internal dari env `JOB_CONCURRENCY` (default 1, clamp 1–5). Tick worker memakai `setImmediate`/microtask dan tidak memblokir HTTP. Batch maksimum default 50 item (`MAX_BATCH_ITEMS`, clamp 1–100); item kosong dilewati dan dilaporkan.
+- Durable: setiap perubahan status/stage ditulis ke `data/jobs.json` secara atomik sebelum langkah berikutnya. Saat start, `running` tanpa `publish` yang belum selesai dikembalikan ke `pending` bila belum melewati batas retry; state `publishing`/`needs-reconcile` tidak dijalankan ulang otomatis. Artefak besar (outline, sumber, draf, hasil SEO/fakta) disimpan di `data/articles/<jobId>.json`; `jobs.json` hanya menyimpan referensi dan ringkasan.
+- Cancel: `POST /api/jobs/:id/cancel` menandai `cancelRequested`, memicu `AbortController` job, dan menunggu transisi aman; job yang sudah `completed` atau sudah publish mengembalikan `409`.
+- Bulk generator memakai Brief yang sama untuk semua item; setiap item boleh membawa override kecil (`keyword`, `topic`, `notes`, `focusKeyword`). Per-item progress (`stage`, `percent`, `message`) diekspos lewat GET job; UI melakukan polling ringan, bukan SSE baru.
+- Rute:
+
+| Method + path | Payload | Hasil |
+|---|---|---|
+| `POST /api/jobs` | `{ items: [{ keyword, overrides? }], brief, siteId?, type?, batchSize? }` atau satu `keyword` | Membuat batch/job; mengembalikan `{ batchId, jobs: [...] }` tanpa menjalankan sinkron di request. |
+| `GET /api/jobs` | Query `status`, `batchId`, `siteId`, `limit`, `offset` | Daftar ringkas job; maksimum default 100. |
+| `GET /api/jobs/:id` | — | Job lengkap termasuk `stages`, `progress`, `wordpress` (tanpa rahasia). |
+| `POST /api/jobs/:id/cancel` | — | `202` bila dibatalkan/ditandai; `409` bila sudah selesai. |
+| `POST /api/jobs/:id/retry` | — | `202` bila status gagal/cancelled dan masih di bawah batas; `409` bila tidak boleh. |
+| `POST /api/jobs/:id/approve` | `{ siteId?, publish?: false, mode?: "draft"|"publish" }` | Gerbang approval workflow; tanpa `publish: true` hanya menyimpan sebagai draf yang disetujui untuk publish berikutnya. |
+| `POST /api/jobs/batch/:batchId/cancel` | — | Membatalkan semua job aktif dalam batch. |
+
+Generate di worker memakai `generateArticleCore()` dengan brief yang sama dengan [`write()`](public/index.html:662), termasuk `enforce: true`, `articleFormat`, dan skill; output dinormalisasi dengan `sanitizeOutput()`/`formatArticle()`, lalu diverifikasi ulang dengan `detectViolations()` sebelum disimpan sebagai hasil job.
+
+### 4.5 Publishing scheduler
+
+- Data jadwal di `data/schedules.json`:
+
+```json
+{
+  "id": "sch_<random>",
+  "jobId": "job_...",
+  "siteId": "site_...",
+  "localDateTime": "2026-12-20T09:00",
+  "timeZone": "Asia/Jakarta",
+  "scheduledFor": "2026-12-20T02:00:00.000Z",
+  "status": "scheduled | awaiting-approval | publishing | published | cancelled | failed | needs-reconcile",
+  "autoPublish": false,
+  "wordpressPostId": null,
+  "wordpressUrl": "",
+  "createdAt": "", "updatedAt": "", "lastRunAt": "", "attempts": 0, "error": ""
+}
+```
+
+- Zona waktu default `Asia/Jakarta`; validasi memakai `Intl.DateTimeFormat` dengan `timeZone` (fallback bila `Intl.supportedValuesOf` tidak tersedia) dan menolak zona tidak dikenal. Konversi lokal ke UTC memakai `zonedLocalToUtc(localDateTime, timeZone)`; waktu lokal yang tidak ada karena DST ditolak `400` dengan pesan jelas, waktu ambigu (fall-back) memilih offset lebih awal dan ditandai `ambiguous: true` di respons agar pengguna dapat memeriksa ulang. `scheduledFor` selalu disimpan UTC ISO; tampilan UI mengonversi kembali memakai `Intl` dengan zona yang sama.
+- Tick scheduler berjalan tiap 15–30 detik dengan `setInterval(...).unref()` dan juga dipicu setelah create/update; hanya entry `status === "scheduled"` dengan `scheduledFor <= now` yang diproses. In-memory `Set` mencegah dua tick memproses entry sama; status diubah ke `publishing` dan ditulis atomik sebelum panggilan jaringan.
+- Auto-publish gate: job/schedule hanya benar-benar mengirim ke WordPress bila `AUTO_PUBLISH_ENABLED=true` di env server **dan** schedule dibuat dengan `autoPublish: true` **dan** job sudah melewati approval (default workflow berhenti di `review`). Tanpa itu, entry due berubah ke `awaiting-approval`; UI menampilkan tombol eksplisit **Setujui & terbitkan** / **Terbitkan sebagai draf**.
+- Duplikasi publish dicegah berlapis: (1) status `publishing` ditulis sebelum POST; (2) job menyimpan `wordpressPostId` dan lock `publishAttempt`; (3) restart mengubah `publishing` yang belum jelas menjadi `needs-reconcile`, tidak menjalankan ulang otomatis; (4) reschedule ditolak `409` bila entry sudah `published`/`publishing`; (5) cancel hanya berlaku untuk `scheduled`/`awaiting-approval` dan ditolak bila sudah mulai publish. Publish manual juga memeriksa `wordpressPostId` yang sama.
+- Rute:
+
+| Method + path | Payload | Hasil |
+|---|---|---|
+| `POST /api/schedules` | `{ jobId, siteId, localDateTime, timeZone?, autoPublish? }` | Membuat jadwal; `400` untuk waktu/zona tidak valid, `409` untuk job yang sudah dipublikasikan. |
+| `GET /api/schedules` | Query `status`, `siteId` | Daftar jadwal dengan `scheduledFor` UTC dan `timeZone`. |
+| `PATCH /api/schedules/:id` | `{ localDateTime?, timeZone? }` | Reschedule hanya untuk status `scheduled`/`awaiting-approval`. |
+| `POST /api/schedules/:id/cancel` | — | Membatalkan jadwal yang belum dipublish. |
+| `POST /api/schedules/:id/publish-now` | `{ mode: "draft"|"publish" }` | Jalur approval manual eksplisit; tetap memakai lock dan idempotensi publish. |
+
+### 4.6 Token dan biaya
+
+- Ledger disimpan di `data/usage/YYYY-MM.json`, ditulis atomik; setiap panggilan router mencatat satu entri:
+  `{ id, at, provider, model, action, jobId?, batchId?, siteId?, inputTokens, outputTokens, totalTokens, usageAvailable, cost, currency, priced }`.
+- `provider` diambil dari prefix model (`vendor/model`) bila ada, selain itu `"router"`; `model` disimpan apa adanya. `action` mencakup `generate`, `extend`, `rewrite`, `editorial:outline`, `editorial:titles`, `editorial:revise`, dan `automation`.
+- **Tidak mengarang token**: hanya field `usage.prompt_tokens`, `usage.completion_tokens`, dan `usage.total_tokens` numerik yang dibaca dari respons router (SSE chunks atau JSON non-stream). Untuk stream, pengumpulan dilakukan di callback `collectArticle()` yang sudah memanggil `onMessage`; jika provider tidak mengirim blok `usage`, entri disimpan dengan `usageAvailable: false` dan `inputTokens = outputTokens = totalTokens = null`, bukan `0`. UI menampilkan "Tidak tersedia" dan ringkasan menampilkan cakupan (`usageAvailable` vs total panggilan), bukan rata-rata palsu.
+- Pricing di `data/pricing.json`: `{ version, currency, entries: [{ provider, model, inputPer1M, outputPer1M }] }`. `costFor(usage, pricing)` mengembalikan `null` bila usage tidak tersedia atau tarif tidak ditemukan; biaya dihitung per 1 juta token dan disimpan dengan pembulatan 6 desimal. `priced: false` ditampilkan jelas di UI. Tarif tidak diambil dari internet dan tidak ada hardcode harga provider.
+- Ringkasan per artikel (`jobId`) dan per periode (`from`, `to`, `groupBy=day|provider|model|site`, `timeZone` opsional default `Asia/Jakarta`) memakai agregasi memori dari file bulanan yang relevan; tidak ada angka karangan bila file belum ada atau token null.
+- Rute: `GET /api/usage?jobId=&from=&to=&groupBy=` untuk ringkasan; `GET /api/pricing` dan `PUT /api/pricing` untuk konfigurasi tarif (validasi angka non-negatif, provider/model string, ditulis atomik). Hanya operator terautentikasi yang dapat mengubah pricing.
+
+### 4.7 Export
+
+- `lib/export.js` membangun ekspor dari artikel yang tersimpan pada job atau dari `articles` yang dikirim (untuk draf editor saat ini). Metadata SEO diambil dari `splitArticle()`: `title`, `excerpt`, `body`, ditambah `focusKeyword`, `slug`, `wordCount`, `siteId`, `wordpress.postId`, `wordpress.url` bila ada. Metadata ini tidak dibuang.
+- Format:
+  - Markdown: isi kanonik `formatArticle(splitArticle(markdown))`; untuk batch, file `.md` berisi beberapa artikel yang dipisah `\n\n---\n\n` dengan komentar metadata HTML di awal atau front matter YAML sederhana (title, slug, excerpt, focusKeyword, sourceUrl).
+  - HTML: dokumen mandiri dengan `<html lang>`, `<title>`, `<meta name="description">`, `<meta name="keywords">` bila ada, `<link rel="canonical">` hanya bila URL WordPress valid, dan isi dari `markdownToHtml()` yang meng-escape HTML mentah serta atribut; tidak ada script yang disisipkan.
+  - JSON: array/objek `{ version, exportedAt, articles: [{ id, title, excerpt, slug, markdown, html, wordCount, seo: { focusKeyword, metaDescription }, wordpress: { postId, url } | null }] }`.
+- Rute `POST /api/export`: body `{ format: "md"|"html"|"json", jobIds?: [], articles?: [{ title?, markdown, focusKeyword?, slug? }], filename? }`; `Content-Disposition: attachment; filename="<slug>.<ext>"` untuk single, dan satu file gabungan untuk batch. Tidak membuat ZIP (tanpa dependensi); batch Markdown/HTML digabung dengan delimiter eksplisit, JSON memuat array. Validasi: maksimum 100 artikel per ekspor, ukuran total dibatasi, `format` tidak dikenal ditolak `400`.
+- UI: tombol unduh `.md` yang sudah ada ([`btnDl`](public/index.html:318), handler di [825](public/index.html:825)) tetap dipertahankan; tambah pilihan `.html` dan `.json` serta ekspor batch dari daftar job.
+
+### 4.8 Automation workflow
+
+- `runWorkflow(job, deps)` menjalankan tahap berurutan: `research → outline → generate → seo → review → publish`. Status setiap tahap dicatat di `job.stages` dan dipersist setelah tiap transisi; error per tahap disimpan sebagai `safeError()` dan tahap sebelumnya tidak diulang saat retry (`resume: true` membaca artefak di `data/articles/<jobId>.json`).
+- Tahap memakai ulang fitur Phase 1–3, bukan implementasi kedua:
+  - `research`: `searchNews()` lalu ekstraksi `extractOne()`/`manageSources()` untuk sumber terpilih (maksimum 8), ringkasan SERP via `analyzeSerpData()`.
+  - `outline`: memanggil `requestEditorialCore({ action: "outline", ... })` dengan topik, bahasa, suara merek, dan catatan dari brief.
+  - `generate`: `generateArticleCore()` dengan outline dan brief yang sama, termasuk skill dan enforcement yang sudah ada.
+  - `seo`: `analyzeSeo()` ditambah `analyzeKeywords()` dan `analyzeFacts()` (sumber terpilih) untuk ringkasan review; `analyzeLinks()` opsional bila kandidat tautan diberikan.
+  - `review`: job berhenti di status `awaiting-approval` secara default. Ringkasan menampilkan kelulusan/peringatan SEO, klaim tanpa bukti, keluhan skill, dan peringatan sanitasi. Tidak ada panggilan WordPress pada tahap ini.
+  - `publish`: hanya berjalan lewat `POST /api/jobs/:id/approve` (manual) atau scheduler dengan gerbang auto-publish yang dijelaskan di 4.5. Memakai `createWordPressPost()`/`updateWordPressPost()` dan menyimpan hasil ke `job.wordpress`.
+- `autoApprove` default `false`; konfigurasi env `WORKFLOW_AUTO_APPROVE=true` hanya mengizinkan tahap `review` selesai otomatis untuk menghasilkan draf, tetap membutuhkan target publish eksplisit dan `AUTO_PUBLISH_ENABLED` untuk publish langsung. Bila tidak ada `siteId`, workflow berhenti di review dan dapat diekspor tanpa publish.
+- Keyword sebagai input utama: `keyword` dipakai sebagai `topic` dan kueri research; `focusKeyword` workflow diset dari keyword kecuali di-override. Semua input dibatasi ukurannya dan output dicatat sebagai data tak tepercaya.
+
+### 4.9 Integrasi UI ke Editorial Studio
+
+- Desain tetap memakai token dan pola yang ada di [`public/index.html`](public/index.html:8): variabel `--bg`, `--panel`, `--ink`, `--muted`, `--line`, `--accent`, panel `.p3`, `.badge`, `.row`, `.hidden`, target sentuh 44px, `:focus-visible`, dan dukungan mode gelap/reduced motion.
+- Navigasi samping dan drawer ([markup](public/index.html:147)) mendapat entri baru yang konsisten: `01 · Brief`, `02 · Riset`, `03 · Draf`, `04 · Otomasi`, `05 · Publikasi`, `06 · Biaya`. Kedua daftar tautan diperbarui bersamaan; penanganan klik yang sudah ada ([343](public/index.html:343)) tetap bekerja.
+- Section baru di dalam `.layout`:
+  - `#automation`: textarea kata kunci (satu per baris), pilihan situs dan preset/brief, tombol **Buat antrean**, daftar batch/job dengan progress, status tahap, tombol retry/cancel/approve, dan state kosong/memuat/gagal.
+  - `#publishing`: CRUD situs (form nama, URL, username, kata sandi `type=password`, default situs), tombol **Uji koneksi**, form jadwal dengan input tanggal/waktu lokal dan zona (default `Asia/Jakarta`), daftar jadwal dengan reschedule/cancel/publish-now, dan state tanpa situs/tanpa jadwal.
+  - `#usage`: ringkasan token dan biaya per artikel serta per periode (harian/bulanan, provider/model), tabel dengan label "Tidak tersedia" untuk token/biaya yang tidak dilaporkan atau belum punya tarif.
+  - Ekspor `.md`, `.html`, `.json` untuk draf/current editor dan untuk artikel job terpilih; tombol lama tetap ada.
+- Setiap tombol baru harus terhubung ke handler nyata dan diuji; tidak ada tombol dekoratif. Semua data dari server dirender dengan `textContent`/elemen programatik (pola [`p3El()`](public/index.html:1005)), bukan `innerHTML` untuk teks tak tepercaya. URL hasil publish diperiksa dengan [`p3SafeHref()`](public/index.html:1037). Form kata sandi situs tidak memakai `localStorage`; nilai dikosongkan setelah simpan/gagal.
+- Polling job/schedule memakai `AbortController` dan berhenti saat section tidak aktif atau halaman ditutup; tombol operasi sinkron memakai [`guarded()`](public/index.html:763) agar perilaku Stop/busy tetap konsisten. Loading, empty, error, disabled, progress (`role="progressbar"`, `aria-valuenow`), dan sukses diumumkan via `role="status"`/`aria-live` tanpa merebut fokus.
+- Responsif: section baru harus lulus 320, 375, 768, 1024, 1280, 1440 CSS px tanpa overflow horizontal halaman; tabel dapat dibungkus atau berubah menjadi kartu bertumpuk pada layar sempit; tombol membungkus; input dan label tetap terhubung. Verifikasi visual dan keyboard tetap menjadi gerbang terpisah.
+
+### 4.10 Strategi pengujian
+
+- File baru `test/phase4.test.js` memakai `node:test` dan `node:assert/strict`, gaya yang sama dengan [`test/phase3.test.js`](test/phase3.test.js:12) dan [`test/router.test.js`](test/router.test.js:29): respons palsu `EventEmitter` dengan `writeHead`/`end`, request `Readable.from([Buffer.from(JSON.stringify(...))])` untuk menguji `route()`, dan `runInNewContext` untuk mengambil potongan kode klien dari `public/index.html` seperti tes editorial/Phase 3.
+- Fixture: `fs.mkdtemp(path.join(os.tmpdir(), 'artikel-ai-p4-'))` sebagai `DATA_DIR`; `deps.fetch` tiruan untuk router dan WordPress; `deps.searchNews`, `deps.extractOne` tiruan; `testWordPressConnection`/`createWordPressPost` memakai transport palsu yang merekam request dan mengembalikan `Response`/objek palsu. Tidak ada koneksi jaringan nyata, tidak ada panggilan ke WordPress/router/SearXNG asli.
+- Cakupan minimal:
+  1. `JsonStore`: tulis atomik, file `.tmp` tidak tertinggal, JSON rusak dikarantina, reload mempertahankan data.
+  2. `JobQueue`: transisi status lengkap, batas concurrency, antrean batch, retry dengan `attempts`, cancel saat running memakai AbortSignal, pemulihan setelah restart, job `publishing` menjadi `needs-reconcile`.
+  3. WordPress: header Basic auth benar, test connection, create draft/publish, update memakai post ID, kategori/tag/featured media/slug, hasil URL tersimpan; marker rahasia sintetis tidak muncul di respons, error, job, log yang ditangkap, atau ekspor.
+  4. Multi-site: CRUD, redaksi `appPassword`, enkripsi at-rest tidak menyimpan plaintext, penolakan tanpa `SITE_SECRET_KEY`, default per situs dipakai job, DELETE ditolak saat ada job aktif.
+  5. Scheduler: konversi `Asia/Jakarta`, zona lain, DST tidak valid/ambigu, reschedule/cancel, tick hanya memproses due, `autoPublish` default false dan gerbang env, dua tick bersamaan tidak publish dua kali, publish yang sudah ada tidak diulang, reschedule setelah publish `409`.
+  6. Token/biaya: usage dikumpulkan dari stream dan non-stream, provider tanpa usage menghasilkan `null`/`usageAvailable: false` (bukan 0), biaya dihitung hanya dengan tarif, ringkasan periode/artikel, pricing invalid ditolak.
+  7. Export: Markdown/HTML/JSON single dan batch mempertahankan title, excerpt, focusKeyword, slug, metadata WordPress; escaping HTML; batas jumlah artikel.
+  8. Workflow: urutan tahap, kegagalan di tahap tertentu dan resume, approval default `awaiting-approval`, publish hanya setelah approve, error tersanitasi.
+  9. Klien: render tabel status/progress kosong/error, modul polling berhenti, tombol publish/schedule hanya memanggil endpoint yang ada, tidak ada password di `localStorage` yang ditulis kode Phase 4.
+- Regresi: seluruh 73 tes lama wajib tetap lulus tanpa diubah; `server.js` tetap mengekspor simbol lama. Perintah yang dijalankan di fase implementasi:
+  - `npm test` (seluruh suite, mengharapkan 73 tes lama + tes Phase 4, 0 gagal)
+  - `node --test test/phase4.test.js` (fokus cepat)
+  - `node --check server.js`
+  - `git diff --check`
+  - smoke lokal `set "PORT=38419" && set "DATA_DIR=%TEMP%\\artikel-ai-smoke" && npm start` lalu GET `/` dan `/api/config`; tidak memanggil router atau WordPress nyata.
+- Gate: tes lama dan baru lulus, tidak ada rahasia sintetis bocor, tidak ada jaringan saat tes, dan `git status` hanya memuat file yang direncanakan.
+
+### 4.11 Urutan pekerjaan, dependensi, dan risiko
+
+Urutan implementasi yang disarankan:
+
+| Urutan | Pekerjaan | Dependensi |
+|---|---|---|
+| 1 | `lib/store.js`, `lib/redact.js`, `lib/sites.js` + tes penyimpanan/redaksi | Tidak ada. |
+| 2 | `lib/tokens.js`, `lib/export.js`, `lib/markdown.js` + tes | 1 (store). |
+| 3 | `lib/wordpress.js` + tes transport tiruan | 1, 2 (redact, markdown). |
+| 4 | Refaktor inti `generateArticleCore()`/`requestEditorialCore()` tanpa mengubah SSE lama + tes regresi | Pastikan 73 tes lama lulus sebelum lanjut. |
+| 5 | `lib/jobs.js` dan rute `/api/jobs` (bulk generator) + tes queue | 1, 2, 4. |
+| 6 | `lib/scheduler.js` dan rute `/api/schedules` + tes waktu/duplikasi | 1, 3, 5. |
+| 7 | `lib/automation.js` dan rute approve + tes workflow | 3, 5. |
+| 8 | UI Otomasi, Publikasi, Biaya, Ekspor + tes klien VM | 5, 6, 7. |
+| 9 | `README.md`, `.env.example`, `.gitignore`, status plan + regresi penuh | Semua di atas. |
+
+Risiko utama dan mitigasi:
+
+- **Persistensi**: JSON rusak atau tulis terputus dapat menghilangkan antrean. Mitigasi: tulis atomik `.tmp` + `fsync` + `rename`, antrean tulis per file, karantina file korup, backup/ekspor manual, dan dokumentasi bahwa hanya satu proses yang didukung.
+- **Concurrency**: dua tick/dua request dapat menjalankan job sama. Mitigasi: semaphore proses, lock in-memory per job/schedule, status `running`/`publishing` ditulis sebelum efek samping, dan tes dua pemanggil bersamaan.
+- **Keamanan kredensial**: kata sandi WordPress atau `SITE_SECRET_KEY` bocor lewat respons/log/error. Mitigasi: enkripsi AES-256-GCM, redaksi terpusat, pengujian marker sintetis, tidak ada kredensial di `localStorage`/URL/ekspor, error publik generik, dan tidak menambah temuan S1/S3 lama.
+- **Timezone/DST**: konversi lokal ke UTC meleset atau jadwal dobel. Mitigasi: simpan UTC + lokal + zona, validasi dengan `Intl`, tolak waktu DST nonexistent, tandai ambigu, default `Asia/Jakarta`, dan tes zona dengan DST.
+- **Publish ganda**: retry/restart setelah POST berhasil tetapi sebelum respons tersimpan. Mitigasi: lock `publishAttempt`, `wordpressPostId`, status `needs-reconcile`, reconcilasi by slug manual, dan larangan retry otomatis pada state publish.
+- **SSRF WordPress**: URL situs dapat mengarah ke layanan internal. Mitigasi: hanya operator terautentikasi yang dapat membuat situs, validasi `webUrl()`, HTTPS default, `ALLOW_INSECURE_WP` eksplisit, timeout/batas respons, redirect divalidasi ulang, dan dokumentasi risiko private network.
+- **Kompatibilitas Node 18**: `FormData`/`Blob`/`Intl.supportedValuesOf` dapat berbeda antar patch. Mitigasi: multipart manual, fallback `Intl`, tes di Node 18+ dan Node 24, serta tidak menambah dependensi.
+- **Regresi refaktor SSE/editorial**: memecah `generate()`/`editorial()` bisa mengubah kontrak stream. Mitigasi: pertahankan pembungkus dan tes lama sebagai gerbang wajib, jangan ubah payload/header SSE.
+- **Provider tanpa usage atau tanpa harga**: dashboard bisa menampilkan angka palsu. Mitigasi: `null` eksplisit, flag `usageAvailable`/`priced`, dan catatan UI bahwa biaya hanya perkiraan dari tarif yang dikonfigurasi.
+- **Batas ukuran data**: `jobs.json`/artefak tumbuh tanpa batas. Mitigasi: artefak per job di file terpisah, batas batch, pagination, dan pembersihan artefak lama hanya lewat aksi eksplisit di fase berikutnya.

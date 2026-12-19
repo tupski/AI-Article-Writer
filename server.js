@@ -489,18 +489,66 @@ function readBody(req, limit = 1_000_000) {
   });
 }
 
-async function generate(res, b, fetchRouter = fetch) {
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function collectUsageState() {
+  const state = { calls: 0, reported: 0, input: 0, hasInput: false, output: 0, hasOutput: false, total: 0, hasTotal: false };
+  state.note = (msg) => {
+    const usage = msg && typeof msg === 'object' ? (msg.usage || msg.response?.usage) : null;
+    if (!usage || typeof usage !== 'object') return;
+    const inputTokens = typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens) && usage.prompt_tokens >= 0
+      ? usage.prompt_tokens : (typeof usage.input_tokens === 'number' && Number.isFinite(usage.input_tokens) && usage.input_tokens >= 0 ? usage.input_tokens : null);
+    const outputTokens = typeof usage.completion_tokens === 'number' && Number.isFinite(usage.completion_tokens) && usage.completion_tokens >= 0
+      ? usage.completion_tokens : (typeof usage.output_tokens === 'number' && Number.isFinite(usage.output_tokens) && usage.output_tokens >= 0 ? usage.output_tokens : null);
+    const totalTokens = typeof usage.total_tokens === 'number' && Number.isFinite(usage.total_tokens) && usage.total_tokens >= 0 ? usage.total_tokens : null;
+    if (inputTokens === null && outputTokens === null && totalTokens === null) return;
+    state.reported++;
+    if (inputTokens !== null) { state.input += inputTokens; state.hasInput = true; }
+    if (outputTokens !== null) { state.output += outputTokens; state.hasOutput = true; }
+    if (totalTokens !== null) { state.total += totalTokens; state.hasTotal = true; }
+  };
+  state.summary = () => {
+    if (!state.reported) return { inputTokens: null, outputTokens: null, totalTokens: null, usageAvailable: false, calls: state.calls, reportedCalls: 0 };
+    let total = state.hasTotal ? state.total : null;
+    if (total === null && state.hasInput && state.hasOutput) total = state.input + state.output;
+    return {
+      inputTokens: state.hasInput ? state.input : null,
+      outputTokens: state.hasOutput ? state.output : null,
+      totalTokens: total,
+      usageAvailable: true,
+      calls: state.calls,
+      reportedCalls: state.reported,
+    };
+  };
+  return state;
+}
+
+// Inti non-streaming/streaming generasi artikel. Mengembalikan
+// { article, warning, violations, usage } atau melempar error dengan .status.
+async function generateArticleCore(b, deps = {}) {
+  const fetchRouter = deps.fetch || fetch;
   const model = b.model || CFG.model;
-  if (!model) return send(res, 400, { error: 'Model belum dipilih' });
-  if (!b.topic || !String(b.topic).trim()) return send(res, 400, { error: 'Topik kosong' });
+  if (!model) throw httpError(400, 'Model belum dipilih');
+  if (!b.topic || !String(b.topic).trim()) throw httpError(400, 'Topik kosong');
+  if (b.mode === 'extend' && (typeof b.article !== 'string' || !b.article.trim())) throw httpError(400, 'Artikel kosong');
 
-  if (b.mode === 'extend' && (typeof b.article !== 'string' || !b.article.trim())) {
-    return send(res, 400, { error: 'Artikel kosong' });
-  }
   const ac = new AbortController();
-  res.on('close', () => ac.abort());
+  const external = deps.signal;
+  const onExternalAbort = () => ac.abort();
+  if (external) {
+    if (external.aborted) ac.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const cleanup = () => external?.removeEventListener('abort', onExternalAbort);
+  const usageState = collectUsageState();
 
-  const askRouter = (messages) => fetchRouter(CFG.base + '/chat/completions', {
+  const askRouter = (messages) => {
+    usageState.calls++;
+    return fetchRouter(CFG.base + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(CFG.key ? { Authorization: 'Bearer ' + CFG.key } : {}) },
       body: JSON.stringify({
@@ -512,72 +560,107 @@ async function generate(res, b, fetchRouter = fetch) {
       }),
       signal: ac.signal,
     });
+  };
   let up;
   let skills = [];
   try {
     if (Array.isArray(b.skills) && b.skills.length) skills = selectSkills(b.skills, await loadSkills());
     up = await askRouter(buildMessages(b, null, skills));
   } catch (e) {
-    return send(res, 502, { error: 'Gagal konek ke router: ' + e.message });
+    cleanup();
+    throw httpError(502, 'Gagal konek ke router: ' + e.message);
   }
   if (!up.ok) {
     const t = await up.text().catch(() => '');
-    return send(res, 502, { error: `Router ${up.status}: ${t.slice(0, 500)}` });
+    cleanup();
+    throw httpError(502, `Router ${up.status}: ${t.slice(0, 500)}`);
   }
   if (!/^text\/event-stream(?:\s*;|$)/i.test(up.headers.get('content-type') || '')) {
     await up.body?.cancel().catch(() => {});
-    return send(res, 502, { error: 'Router tidak mengirim respons SSE.' });
+    cleanup();
+    throw httpError(502, 'Router tidak mengirim respons SSE.');
   }
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+  deps.onStart?.();
   try {
     if (b.enforce !== true && !skills.length) {
-      if (up.body) for await (const chunk of up.body) res.write(chunk);
-    } else {
-      const emit = (name, data) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-      const blocklist = sourceBlocklist(selectedSources(b));
-      const minWords = Math.ceil(targetWords(b) * 0.95);
-      const count = (text) => (text.replace(/^META:.*$/im, '').match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
-      const structured = b.articleFormat === 'excerpt';
-      const normalize = (text) => formatArticle(splitArticle(sanitizeOutput(text)));
-      const wordCount = structured ? (text) => countBodyWords(splitArticle(text).body) : count;
-      const append = (article, part) => {
-        if (!structured) return sanitizeOutput([article, part].filter(Boolean).join('\n\n'));
-        const base = splitArticle(sanitizeOutput(article));
-        const addition = splitArticle(sanitizeOutput(part));
-        return formatArticle({ ...base, body: [base.body, addition.body].filter(Boolean).join('\n\n') });
-      };
-      const draft = await collectArticle(up, (msg) => emit('message', msg));
-      let article = b.mode === 'extend' ? append(b.article, draft) : structured ? normalize(draft) : sanitizeOutput(draft);
-      let warning = '';
-      if (b.autoExtend === true && b.mode !== 'extend' && wordCount(article) < targetWords(b)) {
-        emit('status', { message: 'Memperpanjang artikel...' });
-        try {
-          const more = await askRouter(buildMessages({ ...b, mode: 'extend', article }, null, skills));
-          article = append(article, await collectArticle(more));
-        } catch (e) {
-          if (ac.signal.aborted) throw e;
-          warning = 'Perpanjangan otomatis gagal.';
-        }
-      }
-      let violations = detectViolations(article, blocklist, skills);
-      if (violations.length && !ac.signal.aborted) {
-        emit('status', { message: skills.length ? 'Merapikan artikel berdasarkan pelanggaran...' : 'Merapikan (hapus sebutan sumber)...' });
-        try {
-          const replacement = await collectArticle(await askRouter(buildMessages(b, { article, violations }, skills)));
-          const rewritten = structured ? normalize(replacement) : sanitizeOutput(replacement);
-          if (wordCount(rewritten) >= minWords) article = rewritten;
-          else warning = [warning, 'Hasil rewrite di bawah 95% target; draf sebelumnya dipertahankan.'].filter(Boolean).join(' ');
-        } catch (e) {
-          if (ac.signal.aborted) throw e;
-          warning = [warning, 'Rewrite gagal; draf sebelumnya dipertahankan.'].filter(Boolean).join(' ');
-        }
-        violations = detectViolations(article, blocklist, skills);
-      }
-      article = normalizeItalics(article, skills.flatMap((skill) => skill.italics));
-      emit('article', { article, violations, warning });
-      res.write('data: [DONE]\n\n');
+      if (up.body) for await (const chunk of up.body) deps.onRawChunk?.(chunk);
+      return { raw: true, article: '', warning: '', violations: [], usage: usageState.summary() };
     }
-  } catch {
+    const onMessage = (msg) => {
+      usageState.note(msg);
+      deps.onMessage?.(msg);
+    };
+    const blocklist = sourceBlocklist(selectedSources(b));
+    const minWords = Math.ceil(targetWords(b) * 0.95);
+    const count = (text) => (text.replace(/^META:.*$/im, '').match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) || []).length;
+    const structured = b.articleFormat === 'excerpt';
+    const normalize = (text) => formatArticle(splitArticle(sanitizeOutput(text)));
+    const wordCount = structured ? (text) => countBodyWords(splitArticle(text).body) : count;
+    const append = (article, part) => {
+      if (!structured) return sanitizeOutput([article, part].filter(Boolean).join('\n\n'));
+      const base = splitArticle(sanitizeOutput(article));
+      const addition = splitArticle(sanitizeOutput(part));
+      return formatArticle({ ...base, body: [base.body, addition.body].filter(Boolean).join('\n\n') });
+    };
+    const draft = await collectArticle(up, onMessage);
+    let article = b.mode === 'extend' ? append(b.article, draft) : structured ? normalize(draft) : sanitizeOutput(draft);
+    let warning = '';
+    if (b.autoExtend === true && b.mode !== 'extend' && wordCount(article) < targetWords(b)) {
+      deps.onStatus?.({ message: 'Memperpanjang artikel...' });
+      try {
+        const more = await askRouter(buildMessages({ ...b, mode: 'extend', article }, null, skills));
+        article = append(article, await collectArticle(more, onMessage));
+      } catch (e) {
+        if (ac.signal.aborted) throw e;
+        warning = 'Perpanjangan otomatis gagal.';
+      }
+    }
+    let violations = detectViolations(article, blocklist, skills);
+    if (violations.length && !ac.signal.aborted) {
+      deps.onStatus?.({ message: skills.length ? 'Merapikan artikel berdasarkan pelanggaran...' : 'Merapikan (hapus sebutan sumber)...' });
+      try {
+        const replacement = await collectArticle(await askRouter(buildMessages(b, { article, violations }, skills)), onMessage);
+        const rewritten = structured ? normalize(replacement) : sanitizeOutput(replacement);
+        if (wordCount(rewritten) >= minWords) article = rewritten;
+        else warning = [warning, 'Hasil rewrite di bawah 95% target; draf sebelumnya dipertahankan.'].filter(Boolean).join(' ');
+      } catch (e) {
+        if (ac.signal.aborted) throw e;
+        warning = [warning, 'Rewrite gagal; draf sebelumnya dipertahankan.'].filter(Boolean).join(' ');
+      }
+      violations = detectViolations(article, blocklist, skills);
+    }
+    article = normalizeItalics(article, skills.flatMap((skill) => skill.italics));
+    deps.onArticle?.({ article, violations, warning });
+    deps.onDone?.();
+    return { article, warning, violations, usage: usageState.summary() };
+  } finally {
+    cleanup();
+  }
+}
+
+async function generate(res, b, fetchRouter = fetch) {
+  const ac = new AbortController();
+  res.on('close', () => ac.abort());
+  let started = false;
+  try {
+    await generateArticleCore(b, {
+      fetch: fetchRouter,
+      signal: ac.signal,
+      onStart: () => {
+        started = true;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+      },
+      onRawChunk: (chunk) => res.write(chunk),
+      onStatus: (data) => res.write(`event: status\ndata: ${JSON.stringify(data)}\n\n`),
+      onMessage: (msg) => res.write(`event: message\ndata: ${JSON.stringify(msg)}\n\n`),
+      onArticle: (data) => res.write(`event: article\ndata: ${JSON.stringify(data)}\n\n`),
+      onDone: () => res.write('data: [DONE]\n\n'),
+    });
+  } catch (e) {
+    if (!started) {
+      if (!res.headersSent && !res.destroyed) send(res, e.status || 502, { error: e.message });
+      return;
+    }
     if (!res.destroyed) res.write('\n\nevent: error\ndata: {"error":"Aliran router terputus."}\n\n');
   }
   res.end();
@@ -638,10 +721,10 @@ function editorialText(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-async function editorial(res, body, fetchRouter = fetch) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return send(res, 400, { error: 'Input editorial tidak valid.' });
-  }
+// Inti editorial non-HTTP untuk dipakai workflow worker.
+async function requestEditorialCore(body, deps = {}) {
+  const fetchRouter = deps.fetch || fetch;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, 'Input editorial tidak valid.');
   const { action } = body;
   const model = editorialText(body.model, 250) || CFG.model;
   const topic = editorialText(body.topic, 500);
@@ -653,12 +736,17 @@ async function editorial(res, body, fetchRouter = fetch) {
     revise: 'Revisi hanya paragraf terpilih. Keluarkan satu paragraf prosa tanpa judul, daftar, pagar kode, atau penjelasan. Pertahankan fakta dan jangan tambahkan klaim baru.',
   };
   if (typeof action !== 'string' || !Object.hasOwn(instructions, action) || !model || (action === 'outline' && !topic) || (action === 'titles' && !article) || (action === 'revise' && !paragraph)) {
-    return send(res, 400, { error: 'Lengkapi input editorial dan pilih model.' });
+    throw httpError(400, 'Lengkapi input editorial dan pilih model.');
   }
   const ac = new AbortController();
   const timeout = setTimeout(() => ac.abort(), 45000);
-  const abort = () => ac.abort();
-  res.on('close', abort);
+  timeout.unref?.();
+  const external = deps.signal;
+  const onExternalAbort = () => ac.abort();
+  if (external) {
+    if (external.aborted) ac.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     const response = await fetchRouter(CFG.base + '/chat/completions', {
       method: 'POST', signal: ac.signal,
@@ -668,21 +756,36 @@ async function editorial(res, body, fetchRouter = fetch) {
         { role: 'user', content: JSON.stringify({ topic, article: action === 'titles' ? article : undefined, paragraph: action === 'revise' ? paragraph : undefined, lang: body.lang === 'en' ? 'English' : 'Bahasa Indonesia', brandVoice: editorialText(body.brandVoice, 2000), notes: editorialText(body.notes, 2000) }) },
       ] }),
     });
-    if (!response.ok) { await response.body?.cancel(); throw new Error(); }
+    if (!response.ok) { await response.body?.cancel(); throw httpError(502, 'Router gagal menghasilkan keluaran editorial yang valid.'); }
     const raw = (await response.json())?.choices?.[0]?.message?.content;
     const text = sanitizeOutput(editorialText(raw, 16000)).trim();
-    if (!text || text.length > 8000) throw new Error();
-    if (action === 'revise' && (/\n\s*\n|^\s*(?:[#>*+-]\s|\d+[.)]\s|```|~~~|(?:META|EXCERPT):)/im.test(text))) throw new Error();
+    if (!text || text.length > 8000) throw httpError(502, 'Router gagal menghasilkan keluaran editorial yang valid.');
+    if (action === 'revise' && (/\n\s*\n|^\s*(?:[#>*+-]\s|\d+[.)]\s|```|~~~|(?:META|EXCERPT):)/im.test(text))) throw httpError(502, 'Router gagal menghasilkan keluaran editorial yang valid.');
     if (action === 'titles') {
       const titles = [...new Set(text.split(/\r?\n/).map((line) => line.replace(/^\s*(?:#+\s*|[-*]\s+|\d+[.)]\s*)/, '').trim()).filter((line) => line && line.length <= 70))].slice(0, 3);
-      if (titles.length < 2) throw new Error();
-      return send(res, 200, { titles });
+      if (titles.length < 2) throw httpError(502, 'Router gagal menghasilkan keluaran editorial yang valid.');
+      return { titles };
     }
-    return send(res, 200, { text: action === 'revise' ? text.replace(/\s*\n\s*/g, ' ') : text });
-  } catch {
-    if (!res.destroyed) return send(res, 502, { error: 'Router gagal menghasilkan keluaran editorial yang valid.' });
+    return { text: action === 'revise' ? text.replace(/\s*\n\s*/g, ' ') : text };
+  } catch (error) {
+    if (error && error.status) throw error;
+    throw httpError(502, 'Router gagal menghasilkan keluaran editorial yang valid.');
   } finally {
     clearTimeout(timeout);
+    external?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+async function editorial(res, body, fetchRouter = fetch) {
+  const ac = new AbortController();
+  const abort = () => ac.abort();
+  res.on('close', abort);
+  try {
+    const result = await requestEditorialCore(body, { fetch: fetchRouter, signal: ac.signal });
+    if (!res.destroyed) return send(res, 200, result);
+  } catch (error) {
+    if (!res.destroyed) return send(res, error.status || 502, { error: error.status && error.status !== 502 ? error.message : 'Router gagal menghasilkan keluaran editorial yang valid.' });
+  } finally {
     res.removeListener('close', abort);
   }
 }
@@ -1461,6 +1564,615 @@ async function phase3(res, body, deps = {}) {
   return send(res, 400, { error: 'Aksi analisis tidak dikenal.' });
 }
 
+/* ---------- Phase 4: otomasi, publikasi, biaya, ekspor ---------- */
+const phase4Lib = {
+  store: require('./lib/store'),
+  redact: require('./lib/redact'),
+  sites: require('./lib/sites'),
+  wordpress: require('./lib/wordpress'),
+  jobs: require('./lib/jobs'),
+  tokens: require('./lib/tokens'),
+  markdown: require('./lib/markdown'),
+  exporter: require('./lib/export'),
+  scheduler: require('./lib/scheduler'),
+  automation: require('./lib/automation'),
+};
+
+const P4_LIMITS = { sourceLimit: 8 };
+
+function p4Now() {
+  return new Date().toISOString();
+}
+
+function p4UsageRecord(usage, meta) {
+  if (!usage || !usage.usageAvailable) {
+    // Tetap catat panggilan tanpa mengarang token.
+    return {
+      model: meta.model || '',
+      provider: meta.provider,
+      action: meta.action || 'generate',
+      jobId: meta.jobId || '',
+      batchId: meta.batchId || '',
+      siteId: meta.siteId || '',
+      usage: { inputTokens: null, outputTokens: null, totalTokens: null, usageAvailable: false },
+    };
+  }
+  return {
+    model: meta.model || '',
+    provider: meta.provider,
+    action: meta.action || 'generate',
+    jobId: meta.jobId || '',
+    batchId: meta.batchId || '',
+    siteId: meta.siteId || '',
+    usage: {
+      inputTokens: usage.inputTokens ?? null,
+      outputTokens: usage.outputTokens ?? null,
+      totalTokens: usage.totalTokens ?? null,
+      usageAvailable: true,
+    },
+  };
+}
+
+async function p4RunGenerateJob(job, ctx, deps) {
+  const startedAt = Date.now();
+  const brief = job.brief || {};
+  let article = '';
+  await ctx.setStage('generate', { status: 'running', startedAt: p4Now(), error: '' });
+  const onStatus = (message) => ctx.progress(35, message.message || message);
+  const result = await deps.generateArticleCore({
+    model: brief.model,
+    topic: job.topic || job.keyword,
+    lang: brief.lang,
+    tone: brief.tone,
+    angle: brief.angle,
+    words: brief.words,
+    notes: brief.notes,
+    brandVoice: brief.brandVoice,
+    outline: brief.outline,
+    skills: brief.skills,
+    articleFormat: brief.articleFormat,
+    enforce: brief.enforce,
+    sources: Array.isArray(brief.sources) ? brief.sources.slice(0, P4_LIMITS.sourceLimit) : [],
+  }, {
+    fetch: deps.fetch,
+    signal: ctx.signal,
+    onStatus,
+  });
+  article = result.article;
+  let usageId = '';
+  if (deps.tokens) {
+    const provider = phase4Lib.tokens.deriveProvider(brief.model || CFG.model);
+    const usage = result.usage || { inputTokens: null, outputTokens: null, totalTokens: null, usageAvailable: false };
+    const recordInput = p4UsageRecord(usage, {
+      model: brief.model || CFG.model, provider, action: 'generate', jobId: job.id, batchId: job.batchId, siteId: job.siteId,
+    });
+    const entry = await deps.tokens.recordUsage(recordInput);
+    usageId = entry?.id || '';
+  }
+  const parsed = splitArticle(article);
+  const slug = phase4Lib.markdown.slugify(parsed.title || job.focusKeyword || job.keyword || job.id);
+  await ctx.saveArtifact({
+    article,
+    slug,
+    focusKeyword: job.focusKeyword || job.keyword,
+    title: parsed.title,
+    excerpt: parsed.excerpt,
+    usage: result.usage || null,
+    usageId,
+    warning: result.warning || '',
+    violations: result.violations || [],
+    generatedAt: p4Now(),
+  });
+  await ctx.setStage('generate', {
+    status: 'completed', finishedAt: p4Now(),
+    summary: {
+      title: parsed.title,
+      wordCount: countBodyWords(parsed.body),
+      warning: result.warning || '',
+      violations: result.violations || [],
+    },
+  });
+  await ctx.progress(100, 'Artikel selesai.');
+  return { article, usageId, percent: 100, message: 'Artikel selesai.', elapsedMs: Date.now() - startedAt };
+}
+
+class Phase4Runtime {
+  constructor(options = {}) {
+    this.dataDir = options.dataDir;
+    this.store = new phase4Lib.store.JsonStore({ dataDir: options.dataDir });
+    this.sites = new phase4Lib.sites.SiteStore({ store: this.store });
+    this.tokens = new phase4Lib.tokens.TokenLedger({ store: this.store });
+    this.deps = options.deps || {};
+    this.jobs = null;
+    this.scheduler = null;
+    this.started = false;
+  }
+
+  async init() {
+    if (this.started) return this;
+    // Satu objek deps dipakai bersama oleh JobQueue, Scheduler, dan pemanggil HTTP
+    // agar injeksi transport (fetch tiruan) berlaku juga untuk worker.
+    this.deps = this.buildDeps();
+    this.jobs = new phase4Lib.jobs.JobQueue({ store: this.store, deps: this.deps });
+    await this.jobs.init();
+    this.scheduler = new phase4Lib.scheduler.Scheduler({ store: this.store, jobs: this.jobs, deps: this.deps });
+    await this.scheduler.init();
+    this.started = true;
+    return this;
+  }
+
+  buildDeps() {
+    const self = this;
+    return {
+      ...(self.deps || {}),
+      generateArticleCore,
+      requestEditorialCore,
+      searchNews,
+      extractOne,
+      manageSources,
+      analyzeSerpData,
+      analyzeKeywords,
+      analyzeFacts,
+      analyzeSeo,
+      analyzeLinks,
+      runWorkflow: phase4Lib.automation.runWorkflow,
+      runGenerate: p4RunGenerateJob,
+      tokens: this.tokens,
+      sites: this.sites,
+      publishArticle: phase4Lib.wordpress.publishArticle,
+    };
+  }
+
+  async hasActiveReferences(siteId) {
+    if (!this.jobs) return false;
+    if (await this.jobs.hasActiveJobsForSite(siteId)) return true;
+    if (this.scheduler && await this.scheduler.hasActiveSchedulesForSite(siteId)) return true;
+    return false;
+  }
+
+  startTimers() {
+    // Timer tidak dimulai otomatis saat import; hanya di sini dan selalu unref().
+    this.scheduler?.start();
+    return this;
+  }
+
+  stopTimers() {
+    this.scheduler?.stop();
+    this.jobs?.stop();
+    return this;
+  }
+}
+
+let phase4Runtime = null;
+let phase4RuntimePromise = null;
+
+function getPhase4Runtime(options = {}) {
+  if (phase4Runtime && !options.dataDir) return Promise.resolve(phase4Runtime);
+  if (!phase4RuntimePromise) {
+    phase4Runtime = new Phase4Runtime({ dataDir: options.dataDir ?? process.env.DATA_DIR });
+    phase4RuntimePromise = phase4Runtime.init().then((runtime) => runtime).catch((error) => {
+      phase4Runtime = null;
+      phase4RuntimePromise = null;
+      throw error;
+    });
+  }
+  return phase4RuntimePromise;
+}
+
+function resetPhase4Runtime() {
+  if (phase4Runtime) phase4Runtime.stopTimers();
+  phase4Runtime = null;
+  phase4RuntimePromise = null;
+}
+
+function sendAttachment(res, code, filename, contentType, content) {
+  res.writeHead(code, {
+    'Content-Type': contentType,
+    'Content-Disposition': `attachment; filename="${String(filename).replace(/["\\\r\n]/g, '_')}"`,
+    'Cache-Control': 'no-store',
+  });
+  res.end(content);
+}
+
+async function readJsonBody(req) {
+  const text = await new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 1_000_000) { reject(Object.assign(new Error('Body terlalu besar'), { status: 413 })); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+  if (!text.trim()) return {};
+  try { return JSON.parse(text); } catch { throw Object.assign(new Error('JSON tidak valid'), { status: 400 }); }
+}
+
+async function phase4(req, res, url, deps) {
+  const runtime = await getPhase4Runtime();
+  // Transport WordPress (fetch tiruan) dapat diinjeksi lewat runtime deps.
+  const transport = { ...runtime.deps, ...(deps || {}) };
+  const method = req.method;
+  const p = url.pathname;
+  const sendJson = (code, obj) => send(res, code, obj);
+  const fail = (error, fallbackStatus = 500) => sendJson(error.status || fallbackStatus, { error: phase4Lib.redact.safeError(error) });
+  const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  let body = {};
+  try {
+    if (isMutating) body = await readJsonBody(req);
+  } catch (error) {
+    return sendJson(error.status || 400, { error: phase4Lib.redact.safeError(error) });
+  }
+
+  try {
+    // ---------- Sites ----------
+    if (p === '/api/sites' && method === 'GET') {
+      return sendJson(200, { sites: await runtime.sites.list() });
+    }
+    if (p === '/api/sites' && method === 'POST') {
+      const result = await runtime.sites.create(body);
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendJson(result.status || 201, { site: result.site });
+    }
+    const siteMatch = /^\/api\/sites\/([^/]+)(?:\/(test))?$/.exec(p);
+    if (siteMatch) {
+      const id = decodeURIComponent(siteMatch[1]);
+      const isTest = siteMatch[2] === 'test';
+      if (isTest && method === 'POST') {
+        const result = await runtime.sites.testConnection(id, transport);
+        if (result.error) return sendJson(result.status || 404, { error: result.error });
+        return sendJson(200, { ok: result.result.ok, ...result.result });
+      }
+      if (method === 'GET') {
+        const site = await runtime.sites.get(id);
+        if (!site) return sendJson(404, { error: 'Situs tidak ditemukan.' });
+        return sendJson(200, { site });
+      }
+      if (method === 'PUT' || method === 'PATCH') {
+        const result = await runtime.sites.update(id, body);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        // PUT boleh meminta uji koneksi eksplisit.
+        if (body.testConnection === true) {
+          const test = await runtime.sites.testConnection(id, transport);
+          return sendJson(200, { site: result.site, connection: test.result || null });
+        }
+        return sendJson(200, { site: result.site });
+      }
+      if (method === 'DELETE') {
+        const result = await runtime.sites.remove(id, {
+          hasActiveJobs: (siteId) => runtime.hasActiveReferences(siteId),
+        });
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(200, { ok: true, id });
+      }
+    }
+
+    // ---------- Jobs ----------
+    if (p === '/api/jobs' && method === 'GET') {
+      const query = url.searchParams;
+      const result = await runtime.jobs.list({
+        status: query.get('status') || '',
+        batchId: query.get('batchId') || '',
+        siteId: query.get('siteId') || '',
+        limit: query.get('limit') || 100,
+        offset: query.get('offset') || 0,
+      });
+      return sendJson(200, result);
+    }
+    if (p === '/api/jobs' && method === 'POST') {
+      let siteDefaults = null;
+      const siteId = typeof body.siteId === 'string' && body.siteId.trim() ? body.siteId.trim() : '';
+      if (siteId) {
+        const site = await runtime.sites.get(siteId);
+        if (!site) return sendJson(404, { error: 'Situs tidak ditemukan.' });
+        siteDefaults = site.defaults || null;
+      }
+      const brief = { ...(siteDefaults || {}), ...(body.brief && typeof body.brief === 'object' ? body.brief : {}) };
+      if (!brief.model) brief.model = CFG.model || brief.model;
+      const hasItems = Array.isArray(body.items) && body.items.length;
+      const result = hasItems
+        ? await runtime.jobs.createBatch({ ...body, brief, siteId })
+        : await runtime.jobs.createJob({
+          keyword: body.keyword,
+          topic: body.topic,
+          brief,
+          siteId,
+          type: body.type,
+          maxAttempts: body.maxAttempts,
+          focusKeyword: body.focusKeyword,
+        });
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      if (hasItems) {
+        return sendJson(result.status || 201, {
+          batchId: result.batchId,
+          jobs: result.jobs,
+          skipped: result.skipped,
+          created: result.jobs.length,
+          total: (Array.isArray(body.items) ? body.items.length : 0),
+        });
+      }
+      return sendJson(result.status || 201, { job: result.job });
+    }
+    const batchCancelMatch = /^\/api\/jobs\/batch\/([^/]+)\/cancel$/.exec(p);
+    if (batchCancelMatch && method === 'POST') {
+      const result = await runtime.jobs.cancelBatch(decodeURIComponent(batchCancelMatch[1]));
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendJson(202, result);
+    }
+    const jobActionMatch = /^\/api\/jobs\/([^/]+)(?:\/(cancel|retry|approve|publish))?$/.exec(p);
+    if (jobActionMatch) {
+      const id = decodeURIComponent(jobActionMatch[1]);
+      const action = jobActionMatch[2] || '';
+      if (!action && method === 'GET') {
+        const job = await runtime.jobs.get(id);
+        if (!job) return sendJson(404, { error: 'Job tidak ditemukan.' });
+        const artifact = await runtime.jobs.artifact(id);
+        return sendJson(200, { job, artifact: artifact || null });
+      }
+      if (action === 'cancel' && method === 'POST') {
+        const result = await runtime.jobs.cancel(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(result.status || 202, { job: result.job });
+      }
+      if (action === 'retry' && method === 'POST') {
+        const result = await runtime.jobs.retry(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(result.status || 202, { job: result.job });
+      }
+      if (action === 'approve' && method === 'POST') {
+        const job = await runtime.jobs.get(id);
+        if (!job) return sendJson(404, { error: 'Job tidak ditemukan.' });
+        const wantsPublish = body.publish === true;
+        const mode = body.mode === 'publish' ? 'publish' : 'draft';
+        if (!wantsPublish) {
+          const updated = await runtime.jobs.update(id, (draft) => {
+            draft.approvedAt = p4Now();
+            draft.approvedMode = mode;
+            draft.progress = { percent: draft.progress?.percent || 85, message: 'Disetujui; siap publish.' };
+          });
+          const refreshed = await runtime.jobs.get(id);
+          return sendJson(200, { job: refreshed, approved: true, published: false });
+        }
+        // publish: true melewati gerbang approval secara eksplisit; mode publish butuh approved.
+        const result = await runtime.jobs.publishJob(id, {
+          siteId: body.siteId,
+          mode,
+          approved: true,
+        });
+        if (result.error) return sendJson(result.status || 400, { error: result.error, code: result.code });
+        return sendJson(200, { job: result.job, wordpress: result.wordpress });
+      }
+      if (action === 'publish' && method === 'POST') {
+        const result = await runtime.jobs.publishJob(id, {
+          siteId: body.siteId,
+          mode: body.mode === 'publish' ? 'publish' : 'draft',
+          approved: body.approved === true || body.mode !== 'publish',
+          categories: body.categories,
+          tags: body.tags,
+          featuredMedia: body.featuredMedia,
+          author: body.author,
+          deps: (deps || {}).wordpressFetch ? { fetch: deps.wordpressFetch } : {},
+        });
+        if (result.error) return sendJson(result.status || 400, { error: result.error, code: result.code });
+        return sendJson(200, { job: result.job, wordpress: result.wordpress });
+      }
+    }
+
+    // ---------- Schedules ----------
+    if (p === '/api/schedules' && method === 'GET') {
+      const result = await runtime.scheduler.list({
+        status: url.searchParams.get('status') || '',
+        siteId: url.searchParams.get('siteId') || '',
+      });
+      return sendJson(200, result);
+    }
+    if (p === '/api/schedules' && method === 'POST') {
+      const result = await runtime.scheduler.create(body);
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendJson(result.status || 201, { schedule: result.schedule, ambiguous: result.ambiguous === true });
+    }
+    const scheduleActionMatch = /^\/api\/schedules\/([^/]+)(?:\/(cancel|publish-now))?$/.exec(p);
+    if (scheduleActionMatch) {
+      const id = decodeURIComponent(scheduleActionMatch[1]);
+      const action = scheduleActionMatch[2] || '';
+      if (!action && method === 'GET') {
+        const schedule = await runtime.scheduler.get(id);
+        if (!schedule) return sendJson(404, { error: 'Jadwal tidak ditemukan.' });
+        return sendJson(200, { schedule });
+      }
+      if (!action && (method === 'PATCH' || method === 'PUT')) {
+        const result = await runtime.scheduler.reschedule(id, body);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(200, { schedule: result.schedule, ambiguous: result.ambiguous === true });
+      }
+      if (!action && method === 'DELETE') {
+        const result = await runtime.scheduler.cancel(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(200, { schedule: result.schedule });
+      }
+      if (action === 'cancel' && method === 'POST') {
+        const result = await runtime.scheduler.cancel(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(200, { schedule: result.schedule });
+      }
+      if (action === 'publish-now' && method === 'POST') {
+        const mode = body.mode === 'publish' ? 'publish' : 'draft';
+        const result = await runtime.scheduler.publishNow(id, {
+          mode,
+          approved: body.approved === true || mode === 'draft',
+          categories: body.categories,
+          tags: body.tags,
+          featuredMedia: body.featuredMedia,
+          author: body.author,
+        });
+        if (result.error) return sendJson(result.status || 400, { error: result.error, code: result.code });
+        return sendJson(200, { schedule: result.schedule, wordpress: result.wordpress });
+      }
+    }
+
+    // ---------- Usage & pricing ----------
+    if (p === '/api/usage' && method === 'GET') {
+      const query = url.searchParams;
+      const summary = await runtime.tokens.summarizeUsage({
+        jobId: query.get('jobId') || undefined,
+        siteId: query.get('siteId') || undefined,
+        from: query.get('from') || undefined,
+        to: query.get('to') || undefined,
+        groupBy: query.get('groupBy') || undefined,
+        timeZone: query.get('timeZone') || undefined,
+      });
+      return sendJson(200, summary);
+    }
+    if (p === '/api/pricing' && method === 'GET') {
+      return sendJson(200, { pricing: await runtime.tokens.getPricing() });
+    }
+    if (p === '/api/pricing' && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+      const result = await runtime.tokens.setPricing(body);
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendJson(200, { pricing: result.pricing });
+    }
+
+    // ---------- Export ----------
+    if (p === '/api/export' && method === 'POST') {
+      const format = typeof body.format === 'string' ? body.format.toLowerCase() : '';
+      if (!['md', 'html', 'json'].includes(format)) return sendJson(400, { error: 'Format ekspor tidak dikenal (gunakan md, html, atau json).' });
+      const inlineArticles = Array.isArray(body.articles) ? body.articles : [];
+      const jobIds = Array.isArray(body.jobIds) ? body.jobIds : [];
+      if (inlineArticles.length + jobIds.length > 100) return sendJson(400, { error: 'Maksimum 100 artikel per ekspor.' });
+      if (!inlineArticles.length && !jobIds.length) return sendJson(400, { error: 'Tidak ada artikel untuk diekspor.' });
+      const inputs = [];
+      for (const raw of inlineArticles) {
+        if (!raw || typeof raw !== 'object') continue;
+        inputs.push({
+          title: raw.title,
+          markdown: raw.markdown,
+          focusKeyword: raw.focusKeyword,
+          slug: raw.slug,
+          excerpt: raw.excerpt,
+          wordpress: raw.wordpress,
+          lang: raw.lang,
+        });
+      }
+      for (const jobId of jobIds) {
+        const job = await runtime.jobs.get(String(jobId));
+        if (!job) continue;
+        const artifact = await runtime.jobs.artifact(job.id);
+        if (!artifact?.article) continue;
+        inputs.push({
+          id: job.id,
+          markdown: artifact.article,
+          outline: artifact.outline,
+          focusKeyword: job.focusKeyword || job.keyword,
+          slug: artifact.slug || job.focusKeyword || job.keyword,
+          siteId: job.siteId,
+          lang: job.brief?.lang,
+          wordpress: job.wordpress,
+        });
+      }
+      if (!inputs.length) return sendJson(400, { error: 'Tidak ada artikel untuk diekspor.' });
+      const result = inputs.length === 1
+        ? phase4Lib.exporter.exportArticle(inputs[0], format)
+        : phase4Lib.exporter.exportBatch(inputs, format, { filename: body.filename });
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendAttachment(res, 200, result.filename, result.contentType, result.content);
+    }
+
+    // ---------- Workflow ----------
+    if (p === '/api/workflows' && method === 'GET') {
+      const result = await runtime.jobs.list({
+        status: url.searchParams.get('status') || '',
+        siteId: url.searchParams.get('siteId') || '',
+        limit: url.searchParams.get('limit') || 100,
+        offset: url.searchParams.get('offset') || 0,
+      });
+      return sendJson(200, { workflows: result.jobs.filter((job) => job.type === 'workflow'), total: result.total });
+    }
+    if (p === '/api/workflows' && method === 'POST') {
+      const result = await runtime.jobs.createBatch({
+        ...body,
+        items: body.items ?? (body.keyword ? [body.keyword] : []),
+        type: 'workflow',
+      });
+      if (result.error) return sendJson(result.status || 400, { error: result.error });
+      return sendJson(result.status || 201, { batchId: result.batchId, jobs: result.jobs, workflow: result.jobs[0] || null });
+    }
+    const workflowMatch = /^\/api\/workflows\/([^/]+)(?:\/(advance|approve|cancel|resume))?$/.exec(p);
+    if (workflowMatch) {
+      const id = decodeURIComponent(workflowMatch[1]);
+      const action = workflowMatch[2] || '';
+      const job = await runtime.jobs.get(id);
+      if (!job) return sendJson(404, { error: 'Workflow tidak ditemukan.' });
+      if (!action && method === 'GET') {
+        const artifact = await runtime.jobs.artifact(id);
+        return sendJson(200, { workflow: job, artifact: artifact || null });
+      }
+      if ((action === 'cancel') && method === 'POST') {
+        const result = await runtime.jobs.cancel(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(202, { workflow: result.job, job: result.job });
+      }
+      if ((action === 'advance' || action === 'resume') && method === 'POST') {
+        const result = await runtime.jobs.retry(id);
+        if (result.error) return sendJson(result.status || 400, { error: result.error });
+        return sendJson(202, { workflow: result.job, job: result.job });
+      }
+      if (action === 'approve' && method === 'POST') {
+        const wantsPublish = body.publish === true;
+        const mode = body.mode === 'publish' ? 'publish' : 'draft';
+        if (!wantsPublish) {
+          await runtime.jobs.update(id, (draft) => {
+            draft.approvedAt = p4Now();
+            draft.approvedMode = mode;
+            draft.progress = { percent: draft.progress?.percent || 90, message: 'Disetujui; siap publish.' };
+          });
+          return sendJson(200, { workflow: await runtime.jobs.get(id), approved: true, published: false });
+        }
+        const result = await runtime.jobs.publishJob(id, { siteId: body.siteId, mode, approved: true });
+        if (result.error) return sendJson(result.status || 400, { error: result.error, code: result.code });
+        return sendJson(200, { workflow: result.job, wordpress: result.wordpress });
+      }
+    }
+
+    // ---------- Automation status ----------
+    if (p === '/api/automation/status' && method === 'GET') {
+      const jobsData = await runtime.jobs.list({ limit: 100 });
+      const schedulesData = await runtime.scheduler.list();
+      return sendJson(200, {
+        autoPublishEnabled: phase4Lib.scheduler.autoPublishEnabled(),
+        autoApproveEnabled: phase4Lib.automation.workflowAutoApprove(),
+        concurrency: runtime.jobs.concurrency,
+        maxBatchItems: runtime.jobs.maxBatchItems,
+        schedulerRunning: Boolean(runtime.scheduler.timer),
+        nextScheduleDue: schedulesData.nextDue,
+        jobs: jobsData.jobs,
+        schedules: schedulesData.schedules,
+      });
+    }
+    if (p === '/api/automation/tick' && method === 'POST') {
+      await runtime.scheduler.tick();
+      return sendJson(200, { ok: true });
+    }
+
+    return sendJson(404, { error: 'Not found' });
+  } catch (error) {
+    return fail(error, 500);
+  }
+}
+
+function isPhase4Route(method, pathname) {
+  if (!pathname.startsWith('/api/')) return false;
+  if (pathname.startsWith('/api/sites')) return true;
+  if (pathname.startsWith('/api/jobs')) return true;
+  if (pathname.startsWith('/api/schedules')) return true;
+  if (pathname === '/api/usage' || pathname.startsWith('/api/pricing')) return true;
+  if (pathname === '/api/export') return true;
+  if (pathname.startsWith('/api/workflows')) return true;
+  if (pathname.startsWith('/api/automation')) return true;
+  return false;
+}
+
 async function route(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -1487,6 +2199,10 @@ async function route(req, res) {
   const auth = authorize(req.socket.remoteAddress, req.headers['x-app-password']);
   if (auth === 401) return send(res, 401, { error: 'Password salah' });
   if (auth === 429) return send(res, 429, { error: 'Terlalu banyak percobaan password. Coba lagi nanti.' });
+
+  // Dispatch Phase 4 sebelum filter GET/POST lama agar PUT/PATCH/DELETE baru
+  // tetap terjangkau tanpa mengubah perilaku rute Phase 1-3.
+  if (isPhase4Route(req.method, p)) return phase4(req, res, url, {});
 
   if (p === '/api/skills' && req.method === 'GET') {
     res.setHeader('Cache-Control', 'no-store');
@@ -1530,10 +2246,17 @@ async function route(req, res) {
   return send(res, 404, { error: 'Not found' });
 }
 
+// Ekspor selalu diisi: lib/export.js melakukan require('../server') secara lazy
+// untuk splitArticle/formatArticle, termasuk saat server dijalankan lewat npm start.
+module.exports = { parseBing, parseGoogle, extractText, buildMessages, sanitizeOutput, detectViolations, extractOne, generate, editorial, phase3, analyzeKeywords, analyzeSerpData, manageSources, analyzeFacts, analyzeSeo, analyzeLinks, route, splitArticle, formatArticle, countBodyWords, parseSkill, loadSkills, selectSkills, normalizeItalics, generateArticleCore, requestEditorialCore, phase4, getPhase4Runtime, resetPhase4Runtime, Phase4Runtime, lib: phase4Lib };
+
 if (require.main === module) {
   http
     .createServer((req, res) => route(req, res).catch((e) => { if (!res.headersSent) send(res, 500, { error: e.message }); else res.end(); }))
     .listen(CFG.port, CFG.host, () => console.log(`Artikel AI jalan di http://${CFG.host}:${CFG.port}  →  ${CFG.base}`));
-} else {
-  module.exports = { parseBing, parseGoogle, extractText, buildMessages, sanitizeOutput, detectViolations, extractOne, generate, editorial, phase3, analyzeKeywords, analyzeSerpData, manageSources, analyzeFacts, analyzeSeo, analyzeLinks, route, splitArticle, formatArticle, countBodyWords, parseSkill, loadSkills, selectSkills, normalizeItalics };
+  // Timer scheduler hanya dijalankan saat server benar-benar start, dan unref()
+  // agar tidak menahan proses. Kegagalan init tidak mematikan server lama.
+  getPhase4Runtime().then((runtime) => runtime.startTimers()).catch((error) => {
+    console.error('Phase 4 runtime gagal start:', phase4Lib.redact.safeError(error));
+  });
 }

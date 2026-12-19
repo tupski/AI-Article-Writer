@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Phase 4 durable data (sites, jobs, schedules, usage, article artifacts)
+/data/
+
 # Local environment settings
 .env
 .env.*
